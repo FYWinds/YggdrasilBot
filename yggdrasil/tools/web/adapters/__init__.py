@@ -8,15 +8,25 @@ import httpx
 from yggdrasil.tools import x
 from yggdrasil.tools.web.adapters import (
     bilibili,
+    crates,
+    cve,
+    discourse,
     github,
     hackernews,
     huggingface,
     lobsters,
     msn,
+    npm,
+    polymarket,
+    pypi,
+    reddit,
+    scholar,
+    stackexchange,
     statuspage,
     tangled,
     telegram,
     ubuntu,
+    v2ex,
     x_post,
     youtube,
 )
@@ -36,14 +46,35 @@ _BY_HOST: dict[str, AdapterFn] = {
     **dict.fromkeys(("ubuntu.com", "www.ubuntu.com"), ubuntu.cve),
     **dict.fromkeys(("huggingface.co", "www.huggingface.co", "hf.co"), huggingface.repo),
     **dict.fromkeys(("www.msn.com", "msn.com"), msn.article),
+    **dict.fromkeys(scholar.HOSTS, scholar.paper),
+    **dict.fromkeys(("doi.org", "dx.doi.org", "www.doi.org"), scholar.doi_link),
+    **dict.fromkeys(("www.npmjs.com", "npmjs.com"), npm.package),
+    **dict.fromkeys(("pypi.org", "www.pypi.org"), pypi.project),
+    **dict.fromkeys(("crates.io", "www.crates.io"), crates.crate),
+    **dict.fromkeys(stackexchange.HOSTS, stackexchange.question),
+    **dict.fromkeys(("polymarket.com", "www.polymarket.com"), polymarket.event),
+    **dict.fromkeys(("www.cve.org", "cve.org"), cve.record),
+    **dict.fromkeys(reddit.HOSTS, reddit.post),
+    **dict.fromkeys(v2ex.HOSTS, v2ex.topic),
 }
-# URL paths of hosted platforms, which serve their customers' own domains; tried on hosts without a host adapter.
-_BY_PATH: list[tuple[re.Pattern[str], AdapterFn]] = [(statuspage.INCIDENT_PATH_RE, statuspage.incident)]
+# Sites that give every community a subdomain; tried on hosts without a host adapter.
+_BY_SUFFIX: list[tuple[str, AdapterFn]] = [
+    (stackexchange.HOST_SUFFIX, stackexchange.question),
+    (scholar.HOST_SUFFIX, scholar.paper),
+]
+# URL paths of hosted platforms, which serve their customers' own domains; tried last.
+_BY_PATH: list[tuple[re.Pattern[str], AdapterFn]] = [
+    (statuspage.INCIDENT_PATH_RE, statuspage.incident),
+    (discourse.TOPIC_PATH_RE, discourse.topic),
+]
 
 
 def adapter_for(url: httpx.URL) -> AdapterFn | None:
     """The adapter that reads ``url``, or ``None`` for the generic path."""
-    if (adapter := _BY_HOST.get(url.host.lower())) is not None:
+    host = url.host.lower()
+    if (adapter := _BY_HOST.get(host)) is not None:
+        return adapter
+    if (adapter := next((fn for suffix, fn in _BY_SUFFIX if host.endswith(suffix)), None)) is not None:
         return adapter
     return next((fn for pattern, fn in _BY_PATH if pattern.match(url.path)), None)
 

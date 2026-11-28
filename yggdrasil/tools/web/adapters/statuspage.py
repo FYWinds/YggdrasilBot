@@ -1,15 +1,13 @@
 """Atlassian Statuspage: incidents on any status page's own domain, from its public API."""
 
-import json
 import re
 from datetime import UTC, datetime
 from typing import Any
 
 import httpx
 
-from yggdrasil.core.log import LOGGER
-from yggdrasil.tools.errors import ToolError
-from yggdrasil.tools.web.model import MB, AdapterResult, Extracted, read_capped
+from yggdrasil.tools.web.adapters.common import capped_json
+from yggdrasil.tools.web.model import MB, AdapterResult, Extracted
 
 # Atlassian Statuspage incidents, served on each status page's own domain (status.example.com/incidents/<id>).
 INCIDENT_PATH_RE = re.compile(r"^/incidents/([a-z0-9]{12})/?$")
@@ -69,22 +67,7 @@ _STATUSPAGE_MAX_BYTES = 2 * MB
 
 
 async def _statuspage_json(client: httpx.AsyncClient, url: httpx.URL) -> Any:
-    """``url`` decoded as JSON, reading at most :data:`_STATUSPAGE_MAX_BYTES`; ``None`` unless that is a whole
-    JSON answer with status 200."""
-    try:
-        async with client.stream("GET", url, headers={"Accept": "application/json"}) as resp:
-            if resp.status_code != 200:
-                return None
-            data, capped = await read_capped(resp.aiter_bytes(), _STATUSPAGE_MAX_BYTES)
-    except (httpx.HTTPError, ToolError) as exc:
-        LOGGER.warning("statuspage request failed: {!r}", exc)
-        return None
-    if capped:
-        return None
-    try:
-        return json.loads(data)
-    except (ValueError, RecursionError):  # not JSON, or nested too deep to decode
-        return None
+    return await capped_json(client, url, _STATUSPAGE_MAX_BYTES, "statuspage", headers={"Accept": "application/json"})
 
 
 def format_statuspage_incident(page: dict, incident: dict, postmortem: str) -> str:
