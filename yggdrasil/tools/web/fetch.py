@@ -23,6 +23,8 @@ from yggdrasil.tools.web.extract import MIN_TEXT_CHARS, extract_html, json_text
 from yggdrasil.tools.web.model import (
     MAX_HTML_BYTES,
     MB,
+    AdapterFn,
+    AdapterResult,
     Extracted,
     ImageLink,
     PageResult,
@@ -175,8 +177,7 @@ async def _fetch(url: str, browser_url: str | None, timeout_s: float) -> Extract
                 adapter = adapter_for(httpx.URL(url))
                 if adapter is None:
                     break
-                async with asyncio.timeout(timeout_s * _DEADLINE_TIMEOUTS):
-                    result = await adapter(client, httpx.URL(url))
+                result = await _adapt(adapter, client, url, timeout_s)
                 if isinstance(result, str):
                     url = await check_url(result)
                     continue
@@ -190,6 +191,19 @@ async def _fetch(url: str, browser_url: str | None, timeout_s: float) -> Extract
         raise Unreadable("网页加载超时") from exc
     except (httpx.HTTPError, CurlRequestError) as exc:
         raise Unreadable("网页无法访问") from exc
+
+
+async def _adapt(adapter: AdapterFn, client: httpx.AsyncClient, url: str, timeout_s: float) -> AdapterResult:
+    """Run a site adapter on ``url``. What it raises on purpose (the thing does not exist) and network failures pass
+    through. Anything else is an accident on odd API data: the generic path reads the page instead."""
+    try:
+        async with asyncio.timeout(timeout_s * _DEADLINE_TIMEOUTS):
+            return await adapter(client, httpx.URL(url))
+    except (ToolError, httpx.HTTPError, TimeoutError):
+        raise
+    except Exception as exc:
+        LOGGER.warning("site adapter {} tripped on {}: {!r}", adapter.__module__, httpx.URL(url).host, exc)
+        return None
 
 
 @dataclass(slots=True)

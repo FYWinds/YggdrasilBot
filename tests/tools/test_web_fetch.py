@@ -252,6 +252,31 @@ async def test_browser_reports_a_challenge_both_engines_saw(web_page: Routes) ->
     assert _engines(web_page) == ["patchright", "nodriver"]
 
 
+async def test_cloudflare_challenge_in_chinese_escalates_like_the_english_one(web_page: Routes) -> None:
+    # The plain tier gets the English page with a 403; the browser service's Chrome is zh-CN and gets this one.
+    challenge = _page("请稍候…", "<p>www.example.com 正在进行安全验证</p><p>本网站使用安全服务防护恶意自动程序。</p>")
+    web_page.answers.update(
+        {
+            "example.com": httpx.Response(403, html=_page("Just a moment...", "")),
+            "browser.example.com": _browser({"patchright": challenge, "nodriver": ARTICLE}),
+        }
+    )
+    result = await read_url("https://example.com/a", browser_url=BROWSER)
+    assert _engines(web_page) == ["patchright", "nodriver"]
+    assert result.via == "browser:nodriver"
+
+
+async def test_adapter_tripping_on_odd_api_data_leaves_the_page_to_the_generic_reader(web_page: Routes) -> None:
+    web_page.answers.update(
+        {
+            "hn.algolia.com": httpx.Response(200, json={"title": "t", "created_at_i": "soon"}),
+            "news.ycombinator.com": httpx.Response(200, html=ARTICLE),
+        }
+    )
+    result = await read_url("https://news.ycombinator.com/item?id=1")
+    assert (result.via, result.title) == ("http", "测试文章")
+
+
 SPA_SHELL = (
     '<html><head><title>Ore</title><script type="module" src="/app.js"></script></head>'
     '<body><div id="root"></div></body></html>'

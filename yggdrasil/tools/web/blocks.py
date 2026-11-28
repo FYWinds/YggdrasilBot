@@ -15,6 +15,8 @@ _CONSENT_KEYWORDS = (
 )
 _WALL_KEYWORDS = (
     "验证码",
+    # Cloudflare's challenge as the browser service's zh-CN Chrome gets it; ahead of "安全验证", which it contains.
+    "正在进行安全验证",
     "安全验证",
     "人机验证",
     "滑动验证",
@@ -64,6 +66,7 @@ JS_CHALLENGES = frozenset(
         "just a moment...",
         "checking your browser",
         "enable javascript and cookies",
+        "正在进行安全验证",
         "making sure you're not a bot",
         "正在确认你是不是机器人",
     }
