@@ -1,6 +1,7 @@
 import asyncio
 import json
-from pathlib import Path
+import posixpath
+from collections.abc import Sequence
 from typing import Any, cast
 
 import pytest
@@ -8,7 +9,7 @@ from pydantic import ValidationError
 from pydantic_ai import Agent, BinaryContent, RunContext, ToolReturn
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
-from pydantic_ai.workspaces.local import LocalWorkspaceBackend
+from pydantic_ai.workspaces.protocol import FileEntry
 
 from tests.support.agent import run_ctx
 from tests.support.files import png
@@ -357,8 +358,48 @@ async def test_py_without_vision_describes_images_and_forgets_a_dead_kernel(monk
 # --- harness file tools -------------------------------------------------------------
 
 
-async def test_ws_file_tools_read_and_edit_next_to_the_bots_own_read_file(tmp_path: Path):
-    (tmp_path / "a.txt").write_text("one\ntwo\n")
+class MemoryWorkspace:
+    """A workspace of files held in memory (pydantic-ai's ``SupportsFilesystem``, no commands). Its local-disk
+    backend only runs on POSIX, and these tests run on Windows too."""
+
+    ref = None
+
+    def __init__(self, files: dict[str, bytes]) -> None:
+        self.files = {f"/w/{name}": data for name, data in files.items()}
+
+    async def working_dir(self) -> str:
+        return "/w"
+
+    async def read_bytes(self, path: str) -> bytes:
+        if path not in self.files:
+            raise FileNotFoundError(path)
+        return self.files[path]
+
+    async def write_bytes(self, path: str, data: bytes) -> None:
+        self.files[path] = data
+
+    async def stat(self, path: str) -> FileEntry:
+        if path in self.files:
+            return FileEntry(name=posixpath.basename(path), path=path, is_dir=False, size=len(self.files[path]))
+        if not await self.exists(path):
+            raise FileNotFoundError(path)
+        return FileEntry(name=posixpath.basename(path), path=path, is_dir=True, size=None)
+
+    async def list_dir(self, path: str) -> Sequence[FileEntry]:
+        return [await self.stat(p) for p in self.files if posixpath.dirname(p) == path]
+
+    async def make_dir(self, path: str) -> None:
+        return None  # directories exist as soon as a file is under them
+
+    async def remove(self, path: str) -> None:
+        del self.files[path]
+
+    async def exists(self, path: str) -> bool:
+        return path in self.files or any(p.startswith(path.rstrip("/") + "/") for p in self.files)
+
+
+async def test_ws_file_tools_read_and_edit_next_to_the_bots_own_read_file():
+    workspace = MemoryWorkspace({"a.txt": b"one\ntwo\n"})
     results: list[str] = []
 
     def script(messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
@@ -378,9 +419,9 @@ async def test_ws_file_tools_read_and_edit_next_to_the_bots_own_read_file(tmp_pa
         capabilities=sandbox_tools.capabilities(),
     )
     deps = run_ctx().deps
-    await agent.run("看一下", deps=deps, workspace=LocalWorkspaceBackend(tmp_path))
+    await agent.run("看一下", deps=deps, workspace=workspace)
 
     assert "1\tone" in results[0]
     assert results[1].startswith("Edited a.txt")
-    assert (tmp_path / "a.txt").read_text() == "one\n2\n"
+    assert workspace.files["/w/a.txt"] == b"one\n2\n"
     assert deps.tool_counts == {"ws_read_file": 1, "ws_edit_file": 1}
