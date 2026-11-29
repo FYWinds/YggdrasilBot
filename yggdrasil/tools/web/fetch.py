@@ -17,7 +17,7 @@ from yggdrasil.core.telemetry import TRACER
 from yggdrasil.tools.docs import decode_html, parse_document
 from yggdrasil.tools.errors import ToolError
 from yggdrasil.tools.ssrf import GuardedResponse, check_url, guarded_client, impersonated_stream
-from yggdrasil.tools.web.adapters import adapter_for
+from yggdrasil.tools.web.adapters import adapter_for, unhashed
 from yggdrasil.tools.web.blocks import JS_CHALLENGES, detect_wall, is_challenge, raise_if_blocked, raise_if_wall
 from yggdrasil.tools.web.extract import MIN_TEXT_CHARS, extract_html, json_text
 from yggdrasil.tools.web.model import (
@@ -98,6 +98,7 @@ async def read_url(
         raise ToolError("页码从 1 开始")
     if browser and browser_url is None:
         raise ToolError("浏览器渲染现在没有开启，只能普通读取")
+    url = unhashed(url)
     target = await check_url(url)
     # A text fragment (``#:~:text=...``, added by search engines) only highlights text; the page is read whole.
     fragment = unquote(url.partition("#")[2].partition(":~:")[0]).strip()

@@ -53,6 +53,12 @@ async def test_read_url_page_out_of_range(local_tier: LocalTier) -> None:
         await read_url("https://example.com/a", max_chars=50, page=4)
 
 
+async def test_read_url_reads_a_hash_route_as_its_page(local_tier: LocalTier) -> None:
+    reads = local_tier(THREE_PAGES)
+    await read_url("https://music.163.com/#/song?id=123456")
+    assert reads == ["https://music.163.com/song?id=123456"]
+
+
 # --------------------------------------------------------------------------- plain HTTP
 
 

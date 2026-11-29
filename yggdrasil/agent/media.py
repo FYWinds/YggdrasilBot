@@ -44,10 +44,13 @@ class MediaTooLarge(ToolError):
     """An attachment is larger than the caller allows."""
 
 
-async def download(url: str, max_bytes: int, *, guarded: bool = False) -> bytes:
-    """Download ``url``; ``guarded`` routes it through the SSRF guard (URLs that came from third-party content)."""
+async def download(url: str, max_bytes: int, *, guarded: bool = False, referer: str | None = None) -> bytes:
+    """Download ``url``; ``guarded`` routes it through the SSRF guard (URLs that came from third-party content).
+    ``referer``: the site whose page showed the file, sent as a browser loading that page would (some image hosts
+    refuse a browser-like request without it)."""
     client = guarded_client(timeout=60) if guarded else httpx.AsyncClient(timeout=60, follow_redirects=True)
-    async with client, client.stream("GET", url, headers={"User-Agent": "Mozilla/5.0"}) as resp:
+    headers = {"User-Agent": "Mozilla/5.0"} | ({"Referer": referer} if referer else {})
+    async with client, client.stream("GET", url, headers=headers) as resp:
         resp.raise_for_status()
         chunks, size = [], 0
         async for chunk in resp.aiter_bytes():
@@ -67,8 +70,8 @@ async def media_bytes(
     with an rkey that lasts hours), gets a working link from ``QQ.media_url`` once.
 
     Handles registered by web tools carry a ``source`` (``x``, ...): their URLs come from third-party content and
-    are fetched through the SSRF guard, never refreshed. QQ attachment URLs come from the protocol side and are
-    fetched directly.
+    are fetched through the SSRF guard, never refreshed, with the ``referer`` the tool recorded. QQ attachment URLs
+    come from the protocol side and are fetched directly.
     """
     data = h.data
     name = str(data.get("file_name") or "file")
@@ -81,7 +84,8 @@ async def media_bytes(
             raise ToolError(f"{h.key} 是之前生成的图，已经找不到了；需要的话重新生成")
     url = str(data.get("url") or "")
     if data.get("source"):
-        return await download(url, max_bytes, guarded=True), name
+        referer = data.get("referer")
+        return await download(url, max_bytes, guarded=True, referer=referer if isinstance(referer, str) else None), name
     if url:
         try:
             return await download(url, max_bytes), name

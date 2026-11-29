@@ -1,6 +1,7 @@
 """Web and X tools: ``read_url``, ``read_x``, ``search_x``, ``web_search``."""
 
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic_ai import RunContext
 
@@ -45,14 +46,24 @@ async def read_url(ctx: RunContext[Deps], url_or_handle: str, page: int = 1, bro
     )
     ctx.deps.notes.show(ctx.tool_call_id, page_info)
     more = _pages_note(res.page, res.pages, capped=res.truncated)
-    return f"标题：{res.title}\n地址：{res.final_url}{more}\n\n{res.text}{_image_handles(ctx, res.images, 'web')}"
+    images = _image_handles(ctx, res.images, "web", res.final_url)
+    return f"标题：{res.title}\n地址：{res.final_url}{more}\n\n{res.text}{images}"
 
 
-def _image_handles(ctx: RunContext[Deps], urls: list[str], source: str) -> str:
-    """Register third-party image URLs (numbered 图 1, 图 2, ... in the text) as img#N handles; the line to append."""
-    keys = [ctx.deps.handles.add("image", {"url": url, "source": source}) for url in urls]
+def _image_handles(ctx: RunContext[Deps], urls: list[str], source: str, page_url: str) -> str:
+    """Register third-party image URLs (numbered 图 1, 图 2, ... in the text) as img#N handles; the line to append.
+    Each handle keeps the site of the page that showed the image, for the download's ``Referer``."""
+    referer = _origin(page_url)
+    data = {"source": source} | ({"referer": referer} if referer else {})
+    keys = [ctx.deps.handles.add("image", {"url": url, **data}) for url in urls]
     shown = "、".join(f"图 {i} = {key}" for i, key in enumerate(keys, 1) if key)
     return f"\n\n图片句柄（用 view_image 查看）：{shown}" if shown else ""
+
+
+def _origin(page_url: str) -> str | None:
+    """``https://host/`` of a page: what a browser sends as ``Referer`` for an image on another site."""
+    parts = urlsplit(page_url)
+    return f"{parts.scheme}://{parts.netloc}/" if parts.scheme in ("http", "https") and parts.netloc else None
 
 
 def _pages_note(page: int, pages: int, *, capped: bool) -> str:
@@ -87,7 +98,7 @@ async def read_x(ctx: RunContext[Deps], url_or_id: str, page: int = 1) -> str:
         PageDisplay(url=ref, final_url=post.url, title=title, via=post.via, page=page, pages=len(pages)),
     )
     more = _pages_note(page, len(pages), capped=False)
-    images = _image_handles(ctx, [m.url for m in post.images()], "x") if page == 1 else ""
+    images = _image_handles(ctx, [m.url for m in post.images()], "x", post.url) if page == 1 else ""
     return f"标题：{title}\n地址：{post.url}{more}\n\n{pages[page - 1]}{images}"
 
 

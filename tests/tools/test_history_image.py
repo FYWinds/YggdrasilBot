@@ -123,7 +123,7 @@ def _files() -> FakeQQ:
 
 @pytest.fixture
 def group_files(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def fake(url: str, max_bytes: int, *, guarded: bool = False) -> bytes:
+    async def fake(url: str, max_bytes: int, *, guarded: bool = False, referer: str | None = None) -> bytes:
         return png() if "photo.jpg" in url else b"just some notes\n"
 
     monkeypatch.setattr(media, "download", fake)
@@ -167,7 +167,7 @@ def _expired(url: str) -> httpx.HTTPStatusError:
 def downloads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     seen: list[str] = []
 
-    async def fake(url: str, max_bytes: int, *, guarded: bool = False) -> bytes:
+    async def fake(url: str, max_bytes: int, *, guarded: bool = False, referer: str | None = None) -> bytes:
         seen.append(url)
         if "rkey=old" in url:
             raise _expired(url)
@@ -194,7 +194,7 @@ async def test_expired_image_without_fresh_url_explains(downloads: list[str]) ->
 
 async def test_an_image_link_pillow_cannot_read_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     # Review finding: an SVG from read_url's img#N reached the vision model labelled as JPEG and failed the run.
-    async def svg(url: str, max_bytes: int, *, guarded: bool = False) -> bytes:
+    async def svg(url: str, max_bytes: int, *, guarded: bool = False, referer: str | None = None) -> bytes:
         return b'<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'
 
     monkeypatch.setattr(media, "download", svg)

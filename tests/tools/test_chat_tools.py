@@ -15,6 +15,7 @@ from tests.support.db import insert_message, purge_groups, unit_vector
 from tests.support.groups import fresh_group
 from tests.support.qq import FakeQQ
 from tests.support.routes import Routes
+from yggdrasil.agent import media
 from yggdrasil.agent.deps import Deps
 from yggdrasil.agent.schema import BotReply, Section, SourceRef
 from yggdrasil.agent.tools.attachments import expand_forward
@@ -28,6 +29,7 @@ from yggdrasil.pipeline.record import Meta
 from yggdrasil.qq.model import Sent
 from yggdrasil.qq.segments import text as text_seg
 from yggdrasil.settings import ContextSettings, InteractionSettings, Settings
+from yggdrasil.tools.web import Extracted
 
 pytestmark = pytest.mark.db
 
@@ -306,3 +308,16 @@ async def test_read_url_on_an_image_link_registers_an_image_handle(web_page: Rou
     result = str(await read_url(ctx, "https://example.com/cat"))
     assert "img#1" in result
     assert ctx.deps.handles.items["img#1"].data == {"url": "https://example.com/cat", "source": "web"}
+
+
+async def test_a_pages_picture_is_downloaded_with_the_pages_site_as_referer(
+    local_tier: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Weibo's image host answers 403 to a browser-like request that does not come from a Weibo page.
+    local_tier(Extracted("https://weibo.com/1/Abc", "帖子", "正文", "weibo", images=["https://img.example.com/a.jpg"]))
+    ctx = _ctx()
+    assert "图 1 = img#1" in str(await read_url(ctx, "https://weibo.com/1/Abc"))
+    cdn = Routes({"img.example.com": httpx.Response(200, content=b"jpg")})
+    monkeypatch.setattr(media, "guarded_client", cdn.client)
+    assert await media.media_bytes(FakeQQ({}), GROUP, 20001, ctx.deps.handles.items["img#1"], 1024) == (b"jpg", "file")
+    assert [r.headers.get("referer") for r in cdn.seen] == ["https://weibo.com/"]
