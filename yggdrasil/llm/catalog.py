@@ -4,7 +4,7 @@ Gateways like new-api only list model ids, so capabilities (image/PDF input, too
 size) are looked up in https://models.dev/api.json. Provider model ids are matched by stripping
 gateway prefixes (``cvp/claude-sonnet-5-5`` → ``claude-sonnet-5-5``); a per-provider alias maps
 ids that don't match (``my-sonnet`` → ``anthropic/claude-sonnet-5-5``). Providers whose ``/models``
-describes each model (OpenRouter's ``architecture`` / ``supported_parameters``) are trusted for
+describes each model (OpenRouter's ``architecture`` and ``supported_parameters``) are trusted for
 their unaliased ids instead.
 """
 
@@ -108,9 +108,11 @@ def _caps(catalog_id: str, m: Mapping[str, Any]) -> ModelCaps:
 
 
 def upstream_caps(model_id: str, m: Mapping[str, Any]) -> ModelCaps | None:
-    """Capabilities from an OpenRouter-style /models item; None when it carries no ``architecture``."""
+    """Capabilities from an OpenRouter-style /models item; None when it does not describe itself that way. An item
+    with ``architecture`` alone (llama.cpp names only the modalities) says nothing about tool calling, so it stays
+    unknown instead of reading as "no tools"."""
     arch = m.get("architecture")
-    if not isinstance(arch, dict):
+    if not isinstance(arch, dict) or not isinstance(m.get("supported_parameters"), list):
         return None
     inputs = _strs(arch.get("input_modalities"))
     params = _strs(m.get("supported_parameters"))

@@ -429,12 +429,14 @@ async def test_refresh_merges_openrouter_image_models_with_upstream_caps(
 async def test_refresh_plain_openai_upstream_single_call_without_upstream_caps(
     client: httpx.AsyncClient, published: list[str], cleanup_audit: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    upstream = _upstream(
-        monkeypatch, "gw.example.com", lambda _r: {"object": "list", "data": [{"id": "gw/claude-x"}, {"id": "other"}]}
-    )
+    # "local" is how llama.cpp lists a model: modalities without supported_parameters, which says nothing on tools.
+    modalities = {"input_modalities": ["text"], "output_modalities": ["text"]}
+    models = [{"id": "gw/claude-x"}, {"id": "local", "architecture": modalities}]
+    upstream = _upstream(monkeypatch, "gw.example.com", lambda _r: {"object": "list", "data": models})
     name = f"pytest-{uuid.uuid4().hex[:8]}"
     resp = await client.post("/api/providers", json={"name": name, "base_url": "https://gw.example.com/v1"})
     pid = resp.json()["id"]
+    tldr_before = await _snapshot_route("tldr")
     try:
         async with get_session() as s:
             row = await s.get(Provider, pid)
@@ -446,12 +448,15 @@ async def test_refresh_plain_openai_upstream_single_call_without_upstream_caps(
         assert res.status_code == 200, res.text
         assert len(upstream.seen) == 1
         provider = res.json()["provider"]
-        assert provider["models"] == ["gw/claude-x", "other"]
+        assert provider["models"] == ["gw/claude-x", "local"]
         assert {k: v["catalog_id"] for k, v in provider["model_caps"].items()} == {"gw/claude-x": "anthropic/claude-x"}
+        routed = await client.put("/api/routes/tldr", json={"provider_id": pid, "model": "local"})
+        assert routed.status_code == 200, routed.text
         async with get_session() as s:
             row = await s.get(Provider, pid)
             assert row is not None
             assert row.upstream_caps == {}
     finally:
+        await _restore_route("tldr", tldr_before)
         async with get_session() as s:
             await s.execute(delete(Provider).where(Provider.id == pid))

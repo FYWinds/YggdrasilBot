@@ -201,7 +201,7 @@ async def fetch_models(p: Provider) -> tuple[ProviderProbe, list[str], dict[str,
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(20, connect=10)) as client:
             status, items = await _get_models(client, url, headers)
-            if any("architecture" in m for m in items):
+            if any(upstream_caps(str(m["id"]), m) is not None for m in items):
                 _, extra = await _get_models(client, f"{url}?output_modalities=image", headers)
                 items += extra
     except _ModelsError as e:
