@@ -3,6 +3,7 @@ handles the reply's sections name, moderated, each right after its section. A fi
 attached whatever the reply names."""
 
 import base64
+import io
 import json
 from collections.abc import AsyncIterator, Callable
 from types import SimpleNamespace
@@ -10,13 +11,14 @@ from typing import Any
 
 import httpx
 import pytest
+from PIL import Image
 from pydantic_ai import ModelRetry
 from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, RetryPromptPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 from pydantic_ai.usage import UsageLimits
 
 from tests.support.agent import run_ctx
-from tests.support.files import png
+from tests.support.files import color_of, colors, png
 from tests.support.groups import fresh_group
 from tests.support.qq import FakeQQ, incoming
 from tests.support.routes import Routes
@@ -131,16 +133,13 @@ class Run:
         ]
 
 
-_COLORS = {png(c): c for c in ("red", "green", "blue", "orange", "black")}
-
-
 def _node(n: Node) -> str:
     text = "".join(str(s["data"].get("text", "")) for s in n.segments if s["type"] == "text")
     image = next((s for s in n.segments if s["type"] == "image"), None)
     if image is None:
         return text
     data = base64.b64decode(str(image["data"]["uri"]).removeprefix("base64://"))
-    return f"{text.strip()}:{_COLORS.get(data, '?')}"
+    return f"{text.strip()}:{color_of(data)}"
 
 
 async def test_only_named_renders_go_out_each_right_after_its_section(recorded: list[IncomingMessage]) -> None:
@@ -287,8 +286,31 @@ async def test_a_picture_made_by_an_earlier_answer_is_read_back_or_reported_miss
     ctx.deps.handles.add("image", {"blob": "sha-kept", "caption": "旧图", "made": "render"})
     ctx.deps.handles.add("image", {"blob": "sha-gone", "caption": "", "made": "show"})
     reply = BotReply(mode="forward", sections=[Section(content="x", images=["img#1", "img#2"])])
-    assert await image_tools.reply_images(ctx.deps, reply) == {"img#1": (png("green"), "旧图")}
+    assert colors(await image_tools.reply_images(ctx.deps, reply)) == {"img#1": ("green", "旧图")}
     assert await view_image(ctx, "img#2") == "[工具错误] img#2 是之前生成的图，已经找不到了；需要的话重新生成"
+
+
+async def test_a_tall_screenshot_goes_out_at_its_own_size_and_is_moderated_at_the_models(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Prod, 2026-12-01: a 1280x5455 page screenshot reached the group as 368x1568, because the copy fitted for the
+    # moderation model was the one sent.
+    moderated: list[tuple[int, int]] = []
+
+    async def check(blob: bytes) -> ImageVerdict:
+        with Image.open(io.BytesIO(blob)) as img:
+            moderated.append(img.size)
+        return ImageVerdict(True, "", "vision-model", 10, 2)
+
+    monkeypatch.setattr(image_tools, "check_image", check)
+    ctx = run_ctx(settings=MODERATED)
+    ctx.deps.made_images["sha-shot"] = png("white", (400, 2400))
+    ctx.deps.handles.add("image", {"blob": "sha-shot", "caption": "长截图", "made": "show"})
+    reply = BotReply(mode="forward", sections=[Section(content="x", images=["img#1"])])
+    sent, caption = (await image_tools.reply_images(ctx.deps, reply))["img#1"]
+    with Image.open(io.BytesIO(sent)) as img:
+        assert (img.format, img.size, caption) == ("WEBP", (400, 2400), "长截图")
+    assert moderated == [(261, 1568)]
 
 
 async def test_a_finished_jobs_pictures_are_attached_after_the_sections(monkeypatch: pytest.MonkeyPatch) -> None:

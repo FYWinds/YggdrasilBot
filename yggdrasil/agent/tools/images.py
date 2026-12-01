@@ -36,7 +36,7 @@ def _verify_image(blob: bytes) -> None:
         raise ToolError("这个文件不是能发的图片（支持 PNG、JPEG、GIF、WebP 等）") from e
 
 
-def _decode_image(blob: bytes) -> bytes:
+def _for_moderation(blob: bytes) -> bytes:
     _verify_image(blob)
     return fit_image(blob)
 
@@ -48,22 +48,26 @@ def needs_image_check(settings: Settings) -> bool:
 
 
 async def screen_image(deps: Deps, blob: bytes, *, check: Any = None) -> bytes:
-    """An image the bot is about to send: decoded, fitted, and moderated when the group moderates output."""
-    image = await asyncio.to_thread(_decode_image, blob)
-    if needs_image_check(deps.settings):
-        verdict: ImageVerdict = await (check or check_image)(image)
-        if verdict.model:
-            deps.vision_tokens.append((verdict.model, verdict.input_tokens, verdict.output_tokens))
-        if not verdict.safe:
-            reason = "审核没通过" if verdict.category != "error" else "审核出错"
-            raise ToolError(f"这张图{reason}（{verdict.category}），不能发；不要在正文里描述它的内容")
-    return image
+    """An image the bot is about to send: checked to be a picture, and moderated when the group moderates output
+    (the moderation model gets it fitted to a vision model's limits). Returned as it came:
+    :func:`~yggdrasil.agent.media.compact_image` prepares what goes out."""
+    if not needs_image_check(deps.settings):
+        await asyncio.to_thread(_verify_image, blob)
+        return blob
+    verdict: ImageVerdict = await (check or check_image)(await asyncio.to_thread(_for_moderation, blob))
+    if verdict.model:
+        deps.vision_tokens.append((verdict.model, verdict.input_tokens, verdict.output_tokens))
+    if not verdict.safe:
+        reason = "审核没通过" if verdict.category != "error" else "审核出错"
+        raise ToolError(f"这张图{reason}（{verdict.category}），不能发；不要在正文里描述它的内容")
+    return blob
 
 
 async def attach_image(deps: Deps, blob: bytes, caption: str, *, check: Any = check_image) -> None:
     """Moderate (when the group moderates output) and attach one picture after the reply's sections, whatever the
     reply references: a finished job's pictures."""
-    deps.images.append((await screen_image(deps, blob, check=check), caption.strip()))
+    picture = await asyncio.to_thread(compact_image, await screen_image(deps, blob, check=check), ours=True)
+    deps.images.append((picture, caption.strip()))
 
 
 def _made(deps: Deps, image: bytes, caption: str, by: Literal["render", "show"]) -> str:
@@ -168,9 +172,9 @@ def check_reply_images(ctx: RunContext[Deps], reply: BotReply) -> BotReply:
 
 async def reply_images(deps: Deps, reply: BotReply) -> dict[str, tuple[bytes, str]]:
     """(image, caption) of each handle ``reply``'s sections name, ready to send: images this run made from
-    ``Deps.made_images``, earlier ones from the blob store, the rest downloaded. Rendered pages go out as rendered
-    (they never were image-moderated); every other picture is decoded, fitted and moderated like any image the bot
-    sends. One that fails is left out (and logged); the reply still goes."""
+    ``Deps.made_images``, earlier ones from the blob store, the rest downloaded. Rendered pages are not
+    image-moderated; every other picture is checked and moderated like any image the bot sends. All go out through
+    :func:`~yggdrasil.agent.media.compact_image`. One that fails is left out (and logged); the reply still goes."""
     keys = list(dict.fromkeys(k.strip() for s in reply.sections for k in s.images))
     if reply.mode not in ("forward", "plain") or not keys:
         return {}
@@ -192,7 +196,9 @@ async def _reply_image(deps: Deps, key: str) -> tuple[bytes, str]:
         raise ToolError(f"{key} 不是图片句柄")
     blob, _ = await media_bytes(deps.qq, deps.group_id, deps.user_id, h, IMAGE_MAX_DOWNLOAD, made=deps.made_images)
     made = h.data.get("made")
-    image = blob if made == "render" else compact_image(await screen_image(deps, blob))
+    if made != "render":
+        blob = await screen_image(deps, blob)
+    image = await asyncio.to_thread(compact_image, blob, ours=bool(made))
     return image, str(h.data.get("caption") or "") if made else ""
 
 
@@ -229,7 +235,9 @@ async def generate_image(
     except ImageError as e:
         raise ToolError(f"画图失败：{e}") from e
     deps.vision_tokens.append((result.model, result.input_tokens, result.output_tokens))
-    pictures = [compact_image(await screen_image(deps, data)) for data, _ in result.images]
+    pictures = [
+        await asyncio.to_thread(compact_image, await screen_image(deps, data), ours=True) for data, _ in result.images
+    ]
     caption = text.strip()
     # Recorded before sending, so the transcript shows what was made (and paid for) even if QQ refuses it.
     for picture in pictures:

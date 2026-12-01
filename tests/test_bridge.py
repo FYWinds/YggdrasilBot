@@ -10,7 +10,7 @@ import httpx
 import pytest
 
 from tests.support.agent import run_ctx
-from tests.support.files import png
+from tests.support.files import colors, png
 from tests.support.qq import FakeQQ
 from yggdrasil import relay
 from yggdrasil.agent import bridge
@@ -202,7 +202,7 @@ async def test_code_of_a_live_run_renders_a_picture_the_reply_can_embed(
     assert rendered == ["```python\nx = 1\n```"]
     assert text.splitlines()[-1].startswith("render_markdown：已生成 img#1（peano.py）")
     reply = BotReply(mode="forward", sections=[Section(content="如图", images=["img#1"])])
-    assert await images.reply_images(ctx.deps, reply) == {"img#1": (png("red"), "peano.py")}
+    assert colors(await images.reply_images(ctx.deps, reply)) == {"img#1": ("red", "peano.py")}
 
     # Not for the jobs a run starts: they have no reply to embed the picture in.
     assert "render_markdown" in bridge.allowed_tools(Settings(), GROUP, live=True)

@@ -10,7 +10,7 @@ import pytest
 from pydantic_ai import RunContext
 
 from tests.support.agent import run_ctx
-from tests.support.files import png
+from tests.support.files import colors, png
 from tests.support.routes import Routes
 from yggdrasil.agent.deps import Deps
 from yggdrasil.agent.schema import BotReply, Section
@@ -61,7 +61,7 @@ async def test_pages_become_handles_in_order_with_captions(service: Routes) -> N
     assert _asked(service) == [{"kind": "markdown", "source": "# long", "max_images": MAX_IMAGES}]
     assert result == f"已生成 img#2、img#3、img#4（共 3 页，对比）。{SEND} img#2、img#3、img#4；不引用就不会发。"
     pictures = await reply_images(ctx.deps, _reply("img#4", "img#2"))
-    assert pictures == {"img#4": (png("blue"), "对比（3/3）"), "img#2": (png("red"), "对比")}
+    assert colors(pictures) == {"img#4": ("blue", "对比（3/3）"), "img#2": ("red", "对比")}
 
 
 async def test_a_single_page_without_caption(service: Routes) -> None:
@@ -69,7 +69,7 @@ async def test_a_single_page_without_caption(service: Routes) -> None:
     result = await render_mermaid(ctx, "graph TD\nA-->B")
     assert _asked(service)[0]["max_images"] == 1
     assert result == f"已生成 img#2（无标题）。{SEND} img#2；不引用就不会发。"
-    assert await reply_images(ctx.deps, _reply("img#2")) == {"img#2": (png("red"), "")}
+    assert colors(await reply_images(ctx.deps, _reply("img#2"))) == {"img#2": ("red", "")}
 
 
 async def test_service_warnings_reach_the_model(service: Routes) -> None:

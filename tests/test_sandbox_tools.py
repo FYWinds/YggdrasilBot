@@ -12,7 +12,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.workspaces.protocol import FileEntry
 
 from tests.support.agent import run_ctx
-from tests.support.files import png
+from tests.support.files import colors, png
 from yggdrasil.agent.deps import Deps
 from yggdrasil.agent.media import safe_name
 from yggdrasil.agent.schema import BotReply, Section
@@ -329,7 +329,7 @@ async def test_py_applies_effects_keeps_the_kernel_and_returns_images(monkeypatc
     assert "另有 2 张图没有返回" in text
     assert ctx.deps.images == []  # shown, not attached: the reply sends it only by naming img#1
     reply = BotReply(mode="forward", sections=[Section(content="效果如图", images=["img#1"])])
-    assert await reply_images(ctx.deps, reply) == {"img#1": (png("blue"), "蓝图")}
+    assert colors(await reply_images(ctx.deps, reply)) == {"img#1": ("blue", "蓝图")}
     content = list(cast(Any, result.content))
     assert sum(isinstance(c, BinaryContent) for c in content) == sandbox_tools.PY_MAX_IMAGES
     assert session.published == [8000]

@@ -165,28 +165,63 @@ def fit_image(blob: bytes) -> bytes:
         return blob  # not decodable here; let the model API judge
 
 
+# A picture this size uploads in time; a 1 MB PNG was slow enough to time out the send.
 _SEND_MAX_BYTES = 600 * 1024
+_SEND_MAX_PIXELS = 16_000_000
+_WEBP_MAX_SIDE = 16383  # the format's limit
+_SEND_QUALITIES = (95, 90, 80, 70)
+_SEND_FORMATS = ("PNG", "JPEG", "GIF", "WEBP")  # what QQ shows as sent
 
 
-def compact_image(blob: bytes) -> bytes:
-    """A large opaque picture as JPEG before it is sent: QQ recompresses it anyway, and a 1 MB PNG uploads slowly
-    enough to time out the send. Transparent and animated images stay as they are."""
-    if len(blob) <= _SEND_MAX_BYTES:
-        return blob
+def compact_image(blob: bytes, *, ours: bool = False) -> bytes:
+    """The picture as it goes to QQ: at its own resolution, as WebP when that makes it smaller.
+
+    ``ours`` (the bot made it: a screenshot, a rendered page, a drawing) is always re-encoded; anyone else's picture
+    only when it is over ``_SEND_MAX_BYTES`` or in a format QQ does not show. The WebP is lossless when that fits
+    the limit (never for a JPEG, which is lossy already), else the best quality that fits; transparency is kept. A
+    picture that still does not fit is scaled down, but not below what :func:`fit_image` would leave. Animations
+    stay as they are: QQ shows an animated WebP as a still.
+
+    Takes seconds on a large picture: call it in a thread."""
     try:
         with Image.open(io.BytesIO(blob)) as img:
-            if getattr(img, "is_animated", False):
+            shown = img.format in _SEND_FORMATS
+            if getattr(img, "is_animated", False) or (shown and not ours and len(blob) <= _SEND_MAX_BYTES):
                 return blob
-            if img.mode in ("RGBA", "LA", "PA") or "transparency" in img.info:
-                lowest_alpha = img.convert("RGBA").getchannel("A").getextrema()[0]
-                if isinstance(lowest_alpha, int | float) and lowest_alpha < 255:
-                    return blob
-            out = io.BytesIO()
-            img.convert("RGB").save(out, "JPEG", quality=90, optimize=True)
+            data = _webp(img)
     except (OSError, ValueError, Image.DecompressionBombError):
         return blob
-    data = out.getvalue()
-    return data if len(data) < len(blob) else blob
+    return data if len(data) < len(blob) or not shown else blob
+
+
+def _webp(img: Image.Image) -> bytes:
+    """``img`` as the best WebP within ``_SEND_MAX_BYTES``."""
+    picture = img.convert("RGBA") if _translucent(img) else img.convert("RGB")
+    scale = min(_WEBP_MAX_SIDE / max(picture.size), math.sqrt(_SEND_MAX_PIXELS / (picture.width * picture.height)))
+    attempts: list[dict[str, Any]] = [{"quality": q} for q in _SEND_QUALITIES]
+    if img.format != "JPEG":
+        attempts.insert(0, {"lossless": True})
+    while True:
+        if scale < 1:
+            size = (max(1, round(picture.width * scale)), max(1, round(picture.height * scale)))
+            picture = picture.resize(size, Image.Resampling.LANCZOS)
+        data = b""
+        for options in attempts:
+            out = io.BytesIO()
+            picture.save(out, "WEBP", **options)
+            data = out.getvalue()
+            if len(data) <= _SEND_MAX_BYTES:
+                return data
+        if max(picture.size) <= _IMAGE_MAX_SIDE:
+            return data
+        scale, attempts = 0.75, [{"quality": q} for q in _SEND_QUALITIES[1:]]
+
+
+def _translucent(img: Image.Image) -> bool:
+    if img.mode not in ("RGBA", "LA", "PA") and "transparency" not in img.info:
+        return False
+    lowest_alpha = img.convert("RGBA").getchannel("A").getextrema()[0]
+    return isinstance(lowest_alpha, int | float) and lowest_alpha < 255
 
 
 @dataclass(frozen=True, slots=True)

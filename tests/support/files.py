@@ -1,8 +1,9 @@
 """Small valid files for vision, upload and document tests."""
 
 import io
+from collections.abc import Mapping
 
-from PIL import Image
+from PIL import Image, ImageColor
 
 
 def png(color: str = "red", size: tuple[int, int] = (8, 8)) -> bytes:
@@ -10,6 +11,22 @@ def png(color: str = "red", size: tuple[int, int] = (8, 8)) -> bytes:
     out = io.BytesIO()
     Image.new("RGB", size, color).save(out, "PNG")
     return out.getvalue()
+
+
+_COLORS = ("red", "green", "blue", "orange", "black", "white")
+
+
+def color_of(picture: bytes) -> str:
+    """The color :func:`png` was given, read back from a picture in any format: what the bot sends is re-encoded,
+    so tests name the picture instead of comparing bytes. ``?`` for anything else."""
+    with Image.open(io.BytesIO(picture)) as img:
+        pixel = img.convert("RGB").getpixel((0, 0))
+    return next((name for name in _COLORS if ImageColor.getrgb(name) == pixel), "?")
+
+
+def colors(pictures: Mapping[str, tuple[bytes, str]]) -> dict[str, tuple[str, str]]:
+    """``reply_images``' answer with every picture named by :func:`color_of`."""
+    return {key: (color_of(picture), caption) for key, (picture, caption) in pictures.items()}
 
 
 def text_pdf(*lines: str) -> bytes:

@@ -167,7 +167,9 @@ async def test_an_unconfirmed_send_counts_as_sent(upstream: Routes, recorded: li
     assert recorded == []  # no message id to record it under
 
 
-async def test_a_large_picture_is_sent_as_jpeg(upstream: Routes, recorded: list[IncomingMessage]):
+async def test_a_large_picture_is_sent_as_a_smaller_webp_of_the_same_size(
+    upstream: Routes, recorded: list[IncomingMessage]
+):
     noisy = io.BytesIO()
     Image.frombytes("RGB", (512, 512), os.urandom(512 * 512 * 3)).save(noisy, "PNG")  # over the 600 KB send limit
     upstream.answers[IMAGES] = _ok(noisy.getvalue())
@@ -176,8 +178,8 @@ async def test_a_large_picture_is_sent_as_jpeg(upstream: Routes, recorded: list[
     reply, image = _sent(qq)[0]  # no text: the reply to the trigger, then the picture
     assert reply["type"] == "reply"
     sent = base64.b64decode(image["data"]["uri"].removeprefix("base64://"))
-    assert sent[:2] == b"\xff\xd8"
-    assert len(sent) < len(noisy.getvalue())
+    assert media.media_type(sent) == "image/webp"
+    assert len(sent) <= 600 * 1024
     assert Image.open(io.BytesIO(sent)).size == (512, 512)
 
 
