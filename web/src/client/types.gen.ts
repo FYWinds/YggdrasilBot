@@ -181,7 +181,7 @@ export type BotReply = {
     /**
      * Mode
      *
-     * forward：合并转发；plain：一条普通消息（只在普通答疑里可用）；silent：不回复；done：已经用操作类工具完成了请求（比如撤回），不再发消息
+     * forward：合并转发；plain：一条普通消息，一两句话（正文不超过 120 字）或 1–2 张图（只在普通答疑里可用）；silent：不回复；done：已经用操作类工具完成了请求（比如撤回），不再发消息
      */
     mode: 'forward' | 'plain' | 'silent' | 'done';
     /**

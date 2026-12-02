@@ -39,6 +39,7 @@ from yggdrasil.pipeline import invoke, report
 from yggdrasil.qq.model import Login, Node, Sent
 from yggdrasil.sandbox.job_model import Job
 from yggdrasil.settings import Settings
+from yggdrasil.transcript.capture import entries
 from yggdrasil.triggers.index import Resolved
 
 GROUP, SELF, ALICE = fresh_group(), 10001, 20001
@@ -242,12 +243,37 @@ async def test_a_plain_answer_is_one_ordinary_message_with_its_pictures(
     assert len(kept) == 1  # the picture is kept for a later reply to this message
 
 
-async def test_a_long_plain_answer_goes_back_to_the_model() -> None:
-    run = Run([_plain("太长了。" * 40), _answer(("还是写成一篇", []))])
+async def test_a_plain_answer_over_the_limit_goes_out_as_a_forward() -> None:
+    # Sent back to the model, such an answer came back a few characters over again until the run failed.
+    text = "字" * 121
+    run = Run([_plain(text)])
+    m = incoming("画图", group_id=GROUP, user_id=ALICE, self_id=SELF, message_id=7, to_me=True)
+    inv = invoke.Invocator(run.qq, m, CHAT, "chat", "", run.settings, GROUP)
+    assert await run.execute(inv, run.deps()) == "ok"
+    assert len(run.requests) == 1  # the model is not asked again
+    assert run.qq.called("send") == []
+    assert run.nodes()[0] == text
+    said = [e.text for e in entries(inv.recorder, inv.notes) if e.kind == "event"]
+    assert said == ["mode=plain 的正文 121 字，超过 120 字：改用合并转发发出"]  # the console says why it is a forward
+
+
+async def test_a_plain_answer_at_the_limit_stays_one_message() -> None:
+    run = Run([_plain("字" * 120)])
+    run.qq.answers["send"] = 42
     assert await run.chat() == "ok"
-    [retry] = run.retries()
-    assert "最多 120 字" in retry
-    assert run.nodes()[0] == "还是写成一篇"
+    assert run.qq.called("send_forward") == []
+    [sent] = run.qq.called("send")
+    assert sent["segments"][-1]["data"]["text"] == "字" * 120
+
+
+async def test_a_plain_answer_with_too_many_pictures_goes_out_as_a_forward() -> None:
+    handles = Handles()
+    for n in range(3):
+        handles.add("image", {"url": f"{CAT}?n={n}", "summary": "[图片]"})
+    run = Run([_plain("看图", ["img#1", "img#2", "img#3"])])
+    assert await run.chat(handles) == "ok"
+    assert len(run.requests) == 1
+    assert run.nodes()[:4] == ["看图", ":orange", ":orange", ":orange"]
 
 
 async def test_tldr_cannot_answer_plain() -> None:

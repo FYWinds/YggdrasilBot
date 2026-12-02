@@ -26,9 +26,12 @@ PLAIN_MAX_IMAGES = 2
 class BotReply(BaseModel):
     """The structured answer of the chat / tldr agents."""
 
+    # plain's limits are given here, not only in the chat instructions: a chat request that replies to a tldr answer
+    # runs on the tldr instructions, and this description is all it learns about plain.
     mode: Literal["forward", "plain", "silent", "done"] = Field(
-        description="forward：合并转发；plain：一条普通消息（只在普通答疑里可用）；silent：不回复；"
-        "done：已经用操作类工具完成了请求（比如撤回），不再发消息"
+        description="forward：合并转发；"
+        f"plain：一条普通消息，一两句话（正文不超过 {PLAIN_MAX_CHARS} 字）或 1–{PLAIN_MAX_IMAGES} 张图"
+        "（只在普通答疑里可用）；silent：不回复；done：已经用操作类工具完成了请求（比如撤回），不再发消息"
     )
     title: str | None = Field(default=None, description="mode=forward 时这次回复的主题（≤20 字）")
     sections: list[Section] = Field(default_factory=list, description="mode=forward / plain 时的各节（plain 只写一节）")
@@ -40,17 +43,15 @@ class BotReply(BaseModel):
     def full_text(self) -> str:
         return "\n\n".join(s.content for s in self.sections if s.content.strip())
 
-    def plain_problem(self, attached: int = 0) -> str | None:
-        """Why this reply can't go out as mode=plain (to send back to the model), or None. ``attached``: pictures
-        the run attaches anyway."""
-        text = self.full_text().strip()
+    def plain_excess(self, attached: int = 0) -> str | None:
+        """What makes this reply too big for one ordinary message (mode=plain), or None. ``attached``: pictures the
+        run attaches anyway."""
+        size = len(self.full_text().strip())
+        if size > PLAIN_MAX_CHARS:
+            return f"正文 {size} 字，超过 {PLAIN_MAX_CHARS} 字"
         pictures = sum(len(s.images) for s in self.sections) + attached
-        if not text and not pictures:
-            return "mode=plain 要有一句话或一张图；不想回复就用 silent"
-        if len(text) > PLAIN_MAX_CHARS:
-            return f"mode=plain 的正文最多 {PLAIN_MAX_CHARS} 字，这次写了 {len(text)} 字：话多就用 forward"
         if pictures > PLAIN_MAX_IMAGES:
-            return f"mode=plain 最多发 {PLAIN_MAX_IMAGES} 张图，这次有 {pictures} 张：图多就用 forward"
+            return f"图有 {pictures} 张，超过 {PLAIN_MAX_IMAGES} 张"
         return None
 
 

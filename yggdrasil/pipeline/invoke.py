@@ -412,13 +412,19 @@ class Invocator:
         return agent
 
     def _check_plain(self, ctx: RunContext[Deps], reply: BotReply) -> BotReply:
-        """mode=plain is for short chat answers only (not tldr, not a job report)."""
+        """mode=plain is for short chat answers only (not tldr, not a job report). One over its limits goes out as a
+        forward instead of back to the model: the model cannot count characters, so its rewrite often came back a
+        few over again, a request each time, and a run that did so three times in a row failed (2026-12)."""
         if reply.mode != "plain":
             return reply
         if self.record_handler != "chat":
             raise ModelRetry("这里不能用 mode=plain，用 forward")
-        if problem := reply.plain_problem(len(ctx.deps.images)):
-            raise ModelRetry(problem)
+        attached = len(ctx.deps.images)
+        if not reply.full_text().strip() and not attached and not any(s.images for s in reply.sections):
+            raise ModelRetry("mode=plain 要有一句话或一张图；不想回复就用 silent")
+        if excess := reply.plain_excess(attached):
+            self.recorder.remark = (time.time(), f"mode=plain 的{excess}：改用合并转发发出")
+            return reply.model_copy(update={"mode": "forward"})
         return reply
 
     async def _execute(

@@ -12,7 +12,7 @@ from tests.support.agent import run_ctx
 from tests.support.groups import fresh_group
 from tests.support.qq import FakeQQ, incoming
 from yggdrasil.agent.deps import Deps
-from yggdrasil.agent.schema import BotReply, Section, SourceRef, reply_format
+from yggdrasil.agent.schema import PLAIN_MAX_CHARS, PLAIN_MAX_IMAGES, BotReply, Section, SourceRef, reply_format
 from yggdrasil.agent.skills import draw, skills_for
 from yggdrasil.agent.tools import tools_for
 from yggdrasil.llm.registry import ResolvedModel
@@ -92,6 +92,13 @@ def test_the_reply_shape_names_every_field_of_the_reply() -> None:
     for model in (BotReply, Section, SourceRef):
         for name in model.model_fields:
             assert f'"{name}"' in shape, name
+
+
+def test_the_reply_shape_gives_the_limits_of_a_plain_answer() -> None:
+    # A chat request that replies to a tldr answer runs on the tldr instructions, which say nothing about plain.
+    mode = next(line for line in reply_format().splitlines() if line.startswith("- mode"))
+    assert f"{PLAIN_MAX_CHARS} 字" in mode
+    assert f"{PLAIN_MAX_IMAGES} 张图" in mode
 
 
 async def test_a_model_that_answers_in_text_is_told_the_shape_and_its_json_becomes_the_reply() -> None:

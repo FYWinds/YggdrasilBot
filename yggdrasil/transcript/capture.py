@@ -69,6 +69,8 @@ class TranscriptRecorder(AbstractCapability[Any]):
     # the earlier invocation's transcript, so left out of this one) and the earlier invocation's id.
     prior: list[ModelMessage] = field(default_factory=list)
     continued_from: str | None = None
+    # What the pipeline did with the model's answer instead of sending it as written: (when, what).
+    remark: tuple[float, str] | None = None
     on_change: Callable[[], None] | None = None
 
     def _changed(self) -> None:
@@ -312,4 +314,7 @@ def entries(recorder: TranscriptRecorder, notes: TraceNotes, *, live: bool = Fal
         when, error = recorder.failure
         text = f"模型请求失败：{error}" if full else "模型请求失败"
         out.append(Entry(kind="event", at=_at(when), level="error", text=text))
+    if recorder.remark:
+        when, text = recorder.remark
+        out.append(Entry(kind="event", at=_at(when), level="info", text=text))
     return out
