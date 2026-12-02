@@ -13,6 +13,8 @@ from yggdrasil.qq.milky import Adapter
 from yggdrasil.qq.milky_link import Link, Target
 
 URL = "http://yogurt.example:3000"
+# The link's waits and probes run on a simulated clock: no real waiting, and no dependence on the machine's speed.
+pytestmark = pytest.mark.looptime
 
 
 class FakeAdapter:

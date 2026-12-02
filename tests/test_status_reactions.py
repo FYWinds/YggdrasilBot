@@ -123,15 +123,16 @@ async def test_an_outcome_without_a_message_gets_its_reaction(monkeypatch: pytes
     assert failed.reactions == [cfg.received_emoji, cfg.failure_emoji]
 
 
+@pytest.mark.looptime  # the loop's clock is simulated: seconds below pass at once, in order
 async def test_a_run_still_working_after_slow_after_s_says_so_once(monkeypatch: pytest.MonkeyPatch) -> None:
     cfg = Settings().interaction
-    slow = Run(monkeypatch, FORWARD, think_s=0.3)
-    assert await slow.go(monkeypatch, slow_after_s=0.05) == "ok"
+    slow = Run(monkeypatch, FORWARD, think_s=3)
+    assert await slow.go(monkeypatch, slow_after_s=1) == "ok"
     assert slow.reactions == [cfg.received_emoji, cfg.slow_emoji]
 
     quick = Run(monkeypatch, FORWARD)
-    assert await quick.go(monkeypatch, slow_after_s=0.05) == "ok"
-    await asyncio.sleep(0.1)  # the timer is cancelled once the answer is in, not left to fire after it went out
+    assert await quick.go(monkeypatch, slow_after_s=1) == "ok"
+    await asyncio.sleep(2)  # the timer is cancelled once the answer is in, not left to fire after it went out
     assert quick.reactions == [cfg.received_emoji]
 
 

@@ -75,6 +75,7 @@ test = [
     "pytest-asyncio",
     "nonebug",
     "fakeredis[lua]>=2.40.0",
+    "looptime>=0.9",
 ]
 
 [tool.uv]

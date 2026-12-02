@@ -28,6 +28,8 @@ from yggdrasil.triggers.index import Resolved
 GROUP, SELF, ALICE = fresh_group(), 10001, 20001
 CHAT = Resolved("chat", 2, "", (), "quoted_or_self", 0, False)
 FORWARD = '{"mode": "forward", "sections": [{"content": "答案"}]}'
+# The writer's intervals and the waits below pass on a simulated clock, in order: a slow machine changes nothing.
+pytestmark = pytest.mark.looptime
 
 
 async def test_the_console_follows_a_run_that_waits_on_a_tool(monkeypatch: pytest.MonkeyPatch) -> None:

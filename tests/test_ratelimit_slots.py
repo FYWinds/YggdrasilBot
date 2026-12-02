@@ -1,5 +1,7 @@
 import asyncio
 
+import pytest
+
 from yggdrasil.pipeline.ratelimit import slot
 from yggdrasil.settings import RateLimitSettings
 
@@ -29,6 +31,7 @@ async def test_same_user_requests_queue_instead_of_dropping():
     assert order == ["start a", "end a", "start b", "end b"]
 
 
+@pytest.mark.looptime  # simulated clock: the queue is still full at the check below, whatever the machine's speed
 async def test_queue_limit_and_timeout_reject():
     cfg = RateLimitSettings(max_concurrent_per_user=1, max_queued_per_user=1, queue_timeout_s=0.01)
     hold = asyncio.Event()
