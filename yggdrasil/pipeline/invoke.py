@@ -10,7 +10,7 @@ from uuid import UUID
 
 from opentelemetry import trace
 from opentelemetry.trace import Status, StatusCode
-from pydantic_ai import Agent, ModelRetry, RunContext, Tool
+from pydantic_ai import Agent, ModelRetry, PromptedOutput, RunContext, Tool
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.messages import ModelMessage, UserContent
 from pydantic_ai.usage import RunUsage, UsageLimits
@@ -21,8 +21,8 @@ from yggdrasil.agent.context import build_context, build_followup_context
 from yggdrasil.agent.deps import Deps, Handles
 from yggdrasil.agent.media import keep_context_images
 from yggdrasil.agent.permissions import Role, may_recall, speaker_role
-from yggdrasil.agent.schema import BotReply
-from yggdrasil.agent.skills import skill_names, skills_for
+from yggdrasil.agent.schema import BotReply, reply_format
+from yggdrasil.agent.skills import draw, skill_names, skills_for
 from yggdrasil.agent.tools import ALL_TOOLS, action_tools, suite_enabled, tool_names, tools_for
 from yggdrasil.agent.tools import sandbox as sandbox_tools
 from yggdrasil.agent.tools.images import check_reply_images, reply_images
@@ -39,7 +39,7 @@ from yggdrasil.moderation.guard import Verdict, moderate
 from yggdrasil.pipeline import ack as ack_mod
 from yggdrasil.pipeline import ratelimit, recalls, record, repeats
 from yggdrasil.pipeline import session as sessions
-from yggdrasil.pipeline.prompt import inline_images, instructions, now_text
+from yggdrasil.pipeline.prompt import inline_images, instructions, now_text, workspace_rules
 from yggdrasil.qq.client import QQ
 from yggdrasil.qq.model import Incoming
 from yggdrasil.runtime import snapshot
@@ -336,6 +336,9 @@ class Invocator:
         tools_cfg = self.settings.tools
         tool_list = session.setup.tools if session else tool_names(tools_cfg.enabled, self.handler)
         skill_list = session.setup.skills if session else skill_names(self.settings, self.handler, self.group_id)
+        # Chat offers the tools that make a picture as a skill to load: few requests need them.
+        drawing = draw.skill_tools(route, tool_list)
+        upfront = [name for name in tool_list if name not in drawing]
         suite = sandbox_tools.Suite()
         if sandbox_on and self.group_id is not None:
             self.sandbox = deps.sandbox = manager().session(
@@ -344,6 +347,7 @@ class Invocator:
                 cfg=tools_cfg,
             )
             suite = sandbox_tools.suite(exclude=frozenset() if tools_cfg.sandbox_delegate else frozenset({"delegate"}))
+            deps.workspace_rules = workspace_rules(tools_cfg, tool_list + suite.names)
         system = (
             session.setup.instructions
             if session
@@ -351,8 +355,9 @@ class Invocator:
                 self.handler,
                 self.settings,
                 self.group_id,
-                tools=tool_list + suite.names,
+                tools=upfront + suite.names,
                 sandbox=tools_cfg if sandbox_on else None,
+                draw=bool(drawing),
                 report=False,
                 nonce=ctx.nonce,
             )
@@ -360,8 +365,8 @@ class Invocator:
         self._keep = (sessions.Setup(route, system, tool_list, sandbox_on, skill_list), ctx.nonce)
         agent = self._agent(
             resolved_model,
-            tools=tools_for(tool_list) + action_tools() + suite.tools,
-            capabilities=suite.capabilities + skills_for(skill_list),
+            tools=tools_for(upfront) + action_tools() + suite.tools,
+            capabilities=suite.capabilities + skills_for(skill_list, drawing),
             instructions=system,
         )
         prompt = await inline_images(
@@ -388,11 +393,14 @@ class Invocator:
         capabilities: list[AbstractCapability[Deps]],
         instructions: str,
     ) -> Agent[Deps, BotReply]:
+        # A model that answers in text gets our description of the reply (shorter than pydantic-ai's JSON schema)
+        # after the instructions, not in them: a kept session's instructions then work with a later description.
+        prompted = resolved_model.prompted
         agent = Agent(
             resolved_model.model,
-            output_type=BotReply,
+            output_type=PromptedOutput(BotReply, template=False) if prompted else BotReply,
             deps_type=Deps,
-            instructions=instructions,
+            instructions=[instructions, reply_format()] if prompted else instructions,
             tools=tools,
             # The recorder sees every call, the budget's skipped ones too; the skipped ones reach no other wrapper.
             capabilities=[self.recorder, self._budget(), *capabilities],

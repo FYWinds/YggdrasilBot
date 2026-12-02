@@ -7,7 +7,8 @@ A group has a few named workspaces, one per topic (``yggdrasil.sandbox``). The m
 file operation, so a run that never touches it costs nothing, and using a workspace tool before selecting one
 fails with the group's list. The suite is switched on per group by the pseudo tool name ``sandbox`` in
 ``tools.enabled`` and globally by ``tools.sandbox_enabled`` (global settings only). Harness file tools get the
-``ws_`` prefix: the bot's own ``read_file`` reads QQ attachments.
+``ws_`` prefix: the bot's own ``read_file`` reads QQ attachments. The instructions only say when to use the
+workspace; how to work in it (``Deps.workspace_rules``) comes with the first ``open_workspace`` of a conversation.
 
 ``sh`` / ``py`` write their input into ``/workspace/.ygg/`` over REST and run one ``Execute`` of the helper,
 which prints a single JSON line. ``py`` side effects (``show`` / ``publish`` / ``unpublish`` in the kernel) are
@@ -31,7 +32,7 @@ from typing import Any
 from pydantic_ai import RunContext, Tool, ToolReturn
 from pydantic_ai.capabilities import AbstractCapability, PrefixTools
 from pydantic_ai.capabilities.abstract import ValidatedToolArgs, WrapToolExecuteHandler
-from pydantic_ai.messages import ToolCallPart
+from pydantic_ai.messages import ToolCallPart, ToolReturnPart
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.toolsets import AbstractToolset, AgentToolset, ToolsetTool
 from pydantic_ai.toolsets.prefixed import PrefixedToolset
@@ -62,6 +63,7 @@ _GRACE_S = 45.0
 """Extra gRPC deadline over the helper's own timeout: kernel start (up to 30 s), interrupt grace, kill, JSON."""
 _RESULT_CHARS = 4000
 _TRACEBACK_CHARS = 4000
+_RULES_HEAD = "[工作区的用法：这次对话只给这一次]"
 
 
 # --- harness capabilities -------------------------------------------------------
@@ -449,10 +451,22 @@ async def open_workspace(
         if new:
             raise ToolError("new=True 时要用 name 写新工作区的名字")
         with _sandbox_errors():
-            return await session.listing()
+            return _with_rules(ctx, await session.listing())
     with _sandbox_errors():
         opened = await session.open(name.strip().lower(), new=new, description=description)
-        return await session.summary(opened)
+        return _with_rules(ctx, await session.summary(opened))
+
+
+def _with_rules(ctx: RunContext[Deps], result: str) -> str:
+    """``result`` followed by how to work in the workspace, unless the conversation already has it: this run gave it
+    (``Deps.workspace_rules`` is then empty), or the answer this run continues did (it is in the messages)."""
+    rules, ctx.deps.workspace_rules = ctx.deps.workspace_rules, ""
+    given = any(
+        isinstance(part, ToolReturnPart) and _RULES_HEAD in str(part.content)
+        for message in ctx.messages
+        for part in message.parts
+    )
+    return result if given or not rules else f"{result}\n\n{_RULES_HEAD}\n{rules}"
 
 
 @chat_tool("reset_workspace")

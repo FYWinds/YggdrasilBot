@@ -178,11 +178,9 @@ async def _prompt(run: Run, chat: Chat | None, trigger: Message | None, notes: T
         group_name=GROUPS.get(run.group_id or 0, "本群"),
         now=now,
         tools=tool_names,
-        sandbox=None,
-        sandbox_links=False,
-        sandbox_bridge=False,
+        sandbox=False,
         report=run.handler == "report",
-        style=render("style_rules"),
+        style=render("style_rules", draw=False),
         data_rules=render("data_rules", nonce=nonce, me=self_label(PERSONA), sandbox=False),
     )
     return instructions, prompt

@@ -8,14 +8,14 @@ class Section(BaseModel):
     content: str = Field(description="正文，纯文本，不要 markdown，不要加小标题；按意思分段，段落之间空一行")
     images: list[str] = Field(
         default_factory=list,
-        description="紧跟在这一节正文后面发的图片句柄（img#N），按顺序；render_*、show() 生成的图"
-        "和聊天、网页里的图都行。整条回复最多 4 张；没写进来的图不会发",
+        description="这一节要发的图片句柄（img#N），按顺序，图紧跟在这一节正文后面：写在讲到它的那一节。render_*、"
+        "show() 生成的图和聊天、网页里的图都行；整条回复最多 4 张，没写进来的图不会发",
     )
 
 
 class SourceRef(BaseModel):
     label: str = Field(description="来源名称，如网页标题、文件名、#消息id")
-    url: str | None = None
+    url: str | None = Field(default=None, description="来源的网址，没有就不写")
 
 
 # mode=plain: a short answer as one ordinary group message (chat only).
@@ -27,10 +27,8 @@ class BotReply(BaseModel):
     """The structured answer of the chat / tldr agents."""
 
     mode: Literal["forward", "plain", "silent", "done"] = Field(
-        description="forward：查证后用合并转发作答（不接或做不了的直接请求也用它简短说明）；"
-        f"plain：一两句话就能答完（正文不超过 {PLAIN_MAX_CHARS} 字），或者只发 1–{PLAIN_MAX_IMAGES} 张图，"
-        "直接作为普通消息发到群里，不进合并转发、不带来源和元数据（只在普通答疑里可用）；"
-        "silent：不回复（不是在跟你说话、没有实际内容）；done：已经用操作类工具完成了请求（比如撤回），不再发消息"
+        description="forward：合并转发；plain：一条普通消息（只在普通答疑里可用）；silent：不回复；"
+        "done：已经用操作类工具完成了请求（比如撤回），不再发消息"
     )
     title: str | None = Field(default=None, description="mode=forward 时这次回复的主题（≤20 字）")
     sections: list[Section] = Field(default_factory=list, description="mode=forward / plain 时的各节（plain 只写一节）")
@@ -54,6 +52,37 @@ class BotReply(BaseModel):
         if pictures > PLAIN_MAX_IMAGES:
             return f"mode=plain 最多发 {PLAIN_MAX_IMAGES} 张图，这次有 {pictures} 张：图多就用 forward"
         return None
+
+
+def reply_format() -> str:
+    """What a model that answers in text is told to write as its ``BotReply``: the JSON shape on one line, then the
+    notes of the fields. It stands in for pydantic-ai's prompted-output text, the JSON schema with its Chinese
+    escaped, which costs more than twice the tokens."""
+    reply, section, source = BotReply.model_fields, Section.model_fields, SourceRef.model_fields
+    shape = (
+        '{"mode": "forward" | "plain" | "silent" | "done", "title": "…", '
+        '"sections": [{"content": "…", "images": ["img#1"]}], '
+        '"sources": [{"label": "…", "url": "…"}], "silent_reason": "…"}'
+    )
+    notes = {
+        "mode（必填）": reply["mode"],
+        "title": reply["title"],
+        "sections": reply["sections"],
+        "sections[].content": section["content"],
+        "sections[].images": section["images"],
+        "sources": reply["sources"],
+        "sources[].label": source["label"],
+        "sources[].url": source["url"],
+        "silent_reason": reply["silent_reason"],
+    }
+    return "\n".join(
+        [
+            "## 回复的写法",
+            "整条回复只能是一个 JSON 对象：不要放进代码块，前后也不要写别的字。用不到的字段不写。",
+            shape,
+            *(f"- {name}：{field.description}" for name, field in notes.items()),
+        ]
+    )
 
 
 class OpsReply(BaseModel):

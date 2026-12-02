@@ -165,7 +165,7 @@ sequenceDiagram
 | Web | `web_search`, `read_url`, `search_x`, `read_x` |
 | Attachments | `view_image`, `read_file`, `expand_forward` |
 | Group memory | `search_history`, `get_messages_around`, `recent_chat`, `lookup_glossary`, `get_profile` |
-| Rendering | `render_markdown`, `render_mermaid`, `render_html` |
+| Pictures (in chat the skill `draw`, loaded on demand) | `render_markdown`, `render_mermaid`, `render_html`, `generate_image` |
 | Workspaces | `open_workspace`, `sh`, `py`, `sandbox_put`, `reset_workspace` |
 | Background jobs | `background`, `delegate`, `jobs`, `cancel_job` |
 | Actions (granted per run) | `recall_message`, ... |

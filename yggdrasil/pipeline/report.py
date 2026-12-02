@@ -13,7 +13,7 @@ from pydantic_ai.usage import RunUsage
 
 from yggdrasil.agent.deps import Deps, Handles
 from yggdrasil.agent.schema import BotReply
-from yggdrasil.agent.skills import skill_names, skills_for
+from yggdrasil.agent.skills import draw, skill_names, skills_for
 from yggdrasil.agent.tools import sandbox as sandbox_tools
 from yggdrasil.agent.tools import suite_enabled, tool_names, tools_for
 from yggdrasil.agent.tools.images import MAX_IMAGES, attach_image
@@ -26,7 +26,7 @@ from yggdrasil.llm.streaming import RunStats
 from yggdrasil.people import member_label
 from yggdrasil.pipeline import ratelimit
 from yggdrasil.pipeline.invoke import Invocator
-from yggdrasil.pipeline.prompt import instructions
+from yggdrasil.pipeline.prompt import instructions, workspace_rules
 from yggdrasil.qq import client as qq_client
 from yggdrasil.qq.client import QQ
 from yggdrasil.runtime import snapshot
@@ -136,12 +136,15 @@ class ReportInvocator(Invocator):
         )
         tools_cfg = self.settings.tools
         tool_list = tool_names(tools_cfg.enabled, "chat")
+        drawing = draw.skill_tools("chat", tool_list)
+        upfront = [name for name in tool_list if name not in drawing]
         if sandbox_on and self.group_id is not None:
             # The job's workspace is pre-selected so the model can look at what the job left there.
             self.sandbox = deps.sandbox = manager().session(
                 self.group_id, invocation_id=deps.invocation_id, cfg=tools_cfg, workspace=job.workspace
             )
             suite = sandbox_tools.suite(exclude=JOB_CONTROL_TOOLS)
+            deps.workspace_rules = workspace_rules(tools_cfg, tool_list + suite.names)
         else:
             jobs_tool = Tool(jobs, takes_ctx=True)
             suite = sandbox_tools.Suite(tools=[jobs_tool], names=[jobs_tool.name])
@@ -151,14 +154,15 @@ class ReportInvocator(Invocator):
         prompt = build_prompt(job, nonce=nonce, requester=requester, image_notes=image_notes)
         agent = self._agent(
             resolved_model,
-            tools=tools_for(tool_list) + suite.tools,
-            capabilities=suite.capabilities + skills_for(skill_names(self.settings, "chat", self.group_id)),
+            tools=tools_for(upfront) + suite.tools,
+            capabilities=suite.capabilities + skills_for(skill_names(self.settings, "chat", self.group_id), drawing),
             instructions=instructions(
                 "chat",
                 self.settings,
                 self.group_id,
-                tools=tool_list + suite.names,
+                tools=upfront + suite.names,
                 sandbox=tools_cfg if self.sandbox is not None else None,
+                draw=bool(drawing),
                 report=True,
                 nonce=nonce,
             ),

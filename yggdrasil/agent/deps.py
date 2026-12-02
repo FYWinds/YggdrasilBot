@@ -98,6 +98,8 @@ class Deps:
     # (image, caption) sent after the reply's sections whatever it references: a finished job's pictures (report run)
     images: list[tuple[bytes, str]] = field(default_factory=list)
     sandbox: "Session | None" = None  # this run's workspace session (chat with the sandbox suite only)
+    # How to work in the workspace (pipeline.prompt.workspace_rules): the first open_workspace hands it over, then "".
+    workspace_rules: str = ""
     # Where this run came from, for background jobs whose report replies to the trigger message later.
     trigger_message_id: int | None = None
     invocation_id: str | None = None

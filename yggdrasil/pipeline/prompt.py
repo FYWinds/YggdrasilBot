@@ -45,6 +45,11 @@ async def inline_images(
     return prompt
 
 
+def _bridged(cfg: ToolSettings) -> bool:
+    """Workspace code can call the bot's tools (agent.bridge): the relay is served and the limit allows calls."""
+    return cfg.bridge_run_limit > 0 and relay_url() is not None
+
+
 def instructions(
     handler: str,
     settings: Settings,
@@ -52,11 +57,13 @@ def instructions(
     *,
     tools: list[str],
     sandbox: ToolSettings | None,
+    draw: bool,
     report: bool,
     nonce: str,
 ) -> str:
-    """The ``<handler>_system`` prompt. ``tools`` names what the run may call; ``sandbox`` is the settings of the
-    workspace suite when the run has it. Nothing about the request goes here (see ``pipeline.session``)."""
+    """The ``<handler>_system`` prompt. ``tools`` names what the run offers up front; ``sandbox`` is the settings of
+    the workspace suite when the run has it, and ``draw`` says that it can load the draw skill. Nothing about the
+    request goes here (see ``pipeline.session``)."""
     group_name = ""
     if group_id is not None:
         info = snapshot().groups.get(group_id)
@@ -67,18 +74,24 @@ def instructions(
         group_name=group_name or "本群",
         now=now_text(),
         tools=tools,
-        sandbox=sandbox,
-        sandbox_links=bool(APP_CONFIG.sandbox_link_domain),
-        # Workspace code can call the bot's tools (agent.bridge): the relay is served and the limit allows calls.
-        sandbox_bridge=sandbox is not None and sandbox.bridge_run_limit > 0 and relay_url() is not None,
+        sandbox=sandbox is not None,
+        sandbox_bridge=sandbox is not None and _bridged(sandbox),
         report=report,
-        style=render("style_rules"),
-        data_rules=render(
-            "data_rules",
-            nonce=nonce,
-            me=self_label(settings.persona.name),
-            sandbox=sandbox is not None,
-        ),
+        style=render("style_rules", draw=draw),
+        data_rules=render("data_rules", nonce=nonce, me=self_label(settings.persona.name), sandbox=sandbox is not None),
+    )
+
+
+def workspace_rules(cfg: ToolSettings, tools: list[str]) -> str:
+    """How to work in the workspace, for a run with the ``tools`` (the suite's included). Few runs use the workspace
+    and this is long, so it is not in the instructions: the first ``open_workspace`` of a conversation hands it over
+    (``Deps.workspace_rules``)."""
+    return render(
+        "workspace_rules",
+        tools=tools,
+        sandbox=cfg,
+        sandbox_links=bool(APP_CONFIG.sandbox_link_domain),
+        sandbox_bridge=_bridged(cfg),
     )
 
 

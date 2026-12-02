@@ -151,6 +151,7 @@ class ResolvedModel:
     settings: ModelSettings
     limits: UsageLimits
     label: str  # "provider/model" of the primary
+    prompted: bool = False  # structured output is asked for in the instructions and answered as JSON text
 
 
 # Newer Claude models (and some gateways) reject a forced tool_choice, which pydantic-ai sends for
@@ -254,7 +255,8 @@ def chat_model(task: str, snap: Snapshot | None = None, *, default_limits: Usage
             tool_calls_limit=r.limits.get("tool_calls_limit", limits.tool_calls_limit),
             total_tokens_limit=r.limits.get("total_tokens_limit", limits.total_tokens_limit),
         )
-    return ResolvedModel(task, model, ModelSettings(**settings), limits, f"{primary_p.name}/{r.model}")
+    prompted = primary_p.api_format == "anthropic" and not forced
+    return ResolvedModel(task, model, ModelSettings(**settings), limits, f"{primary_p.name}/{r.model}", prompted)
 
 
 def route_caps(task: str, snap: Snapshot | None = None) -> list[ModelCaps | None]:

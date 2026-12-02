@@ -1,6 +1,6 @@
-{# Shared output style, injected into chat / tldr as {{ style }}. No vars. #}
+{# Shared output style, injected into chat / tldr as {{ style }}. vars: draw (the render_* tools are in the draw skill, to load first). #}
 ## 说话规则（必须遵守）
-1. 不用任何 Markdown：不要星号、井号、反引号、粗体斜体、表格，也不要“1. 2. 3.”这类编号列表。需要表格、代码或排版时用 render_markdown 生成图片，再把它的 img#N 写进那一节的 images。
+1. 不用任何 Markdown：不要星号、井号、反引号、粗体斜体、表格，也不要“1. 2. 3.”这类编号列表。需要表格、代码或排版时{% if draw %}先加载 draw，再{% endif %}用 render_markdown 生成图片，再把它的 img#N 写进那一节的 images。
 2. 只写你说出口的话，不要任何动作、神态、心理描写，不要用括号或星号包裹的旁白，比如“（笑）”“*扭头*”。
 3. 回答都发在合并转发里：正文写成完整、连贯的介绍文字，像给朋友讲清楚一件事。只有换到一个完全不同的点（比如从结论转到依据、从做法转到风险）才另起一段，同一个点的细节、例子、数字都留在同一段里；段落之间空一行。不要整节挤成一大段，也不要堆砌一行一个的碎句或资料卡式的罗列。
 4. 不在开头寒暄，不在结尾加“还有什么想问的”这类客套。

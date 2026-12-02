@@ -7,7 +7,7 @@ from typing import Any, cast
 import pytest
 from pydantic import ValidationError
 from pydantic_ai import Agent, BinaryContent, RunContext, ToolReturn
-from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
+from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.workspaces.protocol import FileEntry
 
@@ -19,7 +19,7 @@ from yggdrasil.agent.schema import BotReply, Section
 from yggdrasil.agent.tools import sandbox as sandbox_tools
 from yggdrasil.agent.tools import suite_enabled, tool_names, tools_for
 from yggdrasil.agent.tools.images import reply_images
-from yggdrasil.agent.tools.sandbox import format_py, format_sh, py, sandbox_put, sh
+from yggdrasil.agent.tools.sandbox import format_py, format_sh, open_workspace, py, sandbox_put, sh
 from yggdrasil.moderation.image import parse_answer
 from yggdrasil.sandbox import SandboxError
 from yggdrasil.sandbox.backend import ExecResult
@@ -425,3 +425,31 @@ async def test_ws_file_tools_read_and_edit_next_to_the_bots_own_read_file():
     assert results[1].startswith("Edited a.txt")
     assert workspace.files["/w/a.txt"] == b"one\n2\n"
     assert deps.tool_counts == {"ws_read_file": 1, "ws_edit_file": 1}
+
+
+# --- how to work in the workspace ---------------------------------------------------
+
+
+class Listing:
+    """A session of a group without workspaces."""
+
+    async def listing(self) -> str:
+        return "本群还没有工作区"
+
+
+async def test_the_first_open_workspace_of_a_conversation_hands_over_the_rules_once():
+    ctx = run_ctx(sandbox=Listing(), workspace_rules="先选再用")
+    first = str(await open_workspace(ctx))
+    assert first.startswith("本群还没有工作区")
+    assert first.endswith("先选再用")
+    assert await open_workspace(ctx) == "本群还没有工作区"
+
+    # A reply that continues that answer is a new run with the answer's messages: it has the rules already.
+    continued = run_ctx(sandbox=Listing(), workspace_rules="先选再用")
+    continued.messages = [ModelRequest(parts=[ToolReturnPart("open_workspace", first, tool_call_id="call-1")])]
+    assert await open_workspace(continued) == "本群还没有工作区"
+
+    # One that continues an answer which never opened a workspace gets them with its first call.
+    fresh = run_ctx(sandbox=Listing(), workspace_rules="先选再用")
+    fresh.messages = [ModelRequest(parts=[ToolReturnPart("read_url", "网页正文", tool_call_id="call-1")])]
+    assert str(await open_workspace(fresh)).endswith("先选再用")
