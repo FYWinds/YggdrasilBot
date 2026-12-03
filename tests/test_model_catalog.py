@@ -35,3 +35,18 @@ def test_alias_overrides_and_unmatched_ids_are_left_out() -> None:
 
 def test_alias_that_does_not_resolve_does_not_fall_back_to_the_id() -> None:
     assert CATALOG.resolve(["cvp/claude-x"], {"cvp/claude-x": "nope/missing"}) == {}
+
+
+def test_mythos_has_the_capabilities_of_the_fable_of_its_version_under_its_own_name() -> None:
+    # models.dev lists what anyone can call; Mythos is Fable for verified organizations.
+    catalog = Catalog({"anthropic": {"models": {"claude-fable-5-2": _SEEING, "claude-opus-5": _TEXT}}})
+    for model_id in ("cvp/claude-mythos-5-2", "anthropic/claude-mythos-5-2"):  # as listed, and as an alias names it
+        caps = catalog.lookup(model_id)
+        assert caps is not None
+        assert (caps.catalog_id, caps.vision, caps.context) == ("anthropic/claude-mythos-5-2", True, 1_000_000)
+    assert catalog.lookup("cvp/claude-mythos-9") is None  # no Fable of that version to go by
+
+    listed = Catalog({"anthropic": {"models": {"claude-fable-5-2": _SEEING, "claude-mythos-5-2": _TEXT}}})
+    caps = listed.lookup("cvp/claude-mythos-5-2")
+    assert caps is not None
+    assert caps.vision is False  # its own entry wins once the catalog has one

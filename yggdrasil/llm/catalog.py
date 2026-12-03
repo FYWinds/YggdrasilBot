@@ -23,6 +23,9 @@ _TTL_S = 3600
 UPSTREAM_PREFIX = "upstream:"
 # Same model listed by several providers: prefer the vendor's own entry.
 _FIRST_PARTY = ("anthropic", "openai", "google", "deepseek", "xai", "mistral", "alibaba", "moonshotai", "zhipuai")
+# Models the catalog leaves out, by the listed model they share everything with. Claude Mythos is Claude Fable for
+# verified organizations only, and models.dev lists what anyone can call.
+_TWINS = (("claude-mythos-", "claude-fable-"),)
 
 _cache: tuple[float, "Catalog"] | None = None
 
@@ -57,8 +60,18 @@ class Catalog:
                     self.bare[key], rank[key] = caps, r
 
     def lookup(self, model_id: str) -> ModelCaps | None:
-        """Exact ``provider/model`` first, then the id with leading path segments stripped."""
-        parts = model_id.strip().lower().split("/")
+        """Exact ``provider/model`` first, then the id with leading path segments stripped. A model the catalog
+        leaves out (``_TWINS``) has the capabilities of its listed twin, under its own name."""
+        wanted = model_id.strip().lower()
+        if hit := self._listed(wanted):
+            return hit
+        for name, twin in _TWINS:
+            if name in wanted and (hit := self._listed(wanted.replace(name, twin))):
+                return hit.model_copy(update={"catalog_id": hit.catalog_id.replace(twin, name)})
+        return None
+
+    def _listed(self, wanted: str) -> ModelCaps | None:
+        parts = wanted.split("/")
         for i in range(len(parts)):
             cand = "/".join(parts[i:])
             if hit := self.full.get(cand) or self.bare.get(cand):
