@@ -1194,7 +1194,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/GroupIn"
+                "$ref": "#/components/schemas/yggdrasil__admin__groups__GroupIn"
               }
             }
           }
@@ -2453,7 +2453,7 @@
           "memory"
         ],
         "summary": "Archive Topic",
-        "description": "Archive (hide from the agent) or restore one finished topic.",
+        "description": "Archive (hide from the agent) or restore one topic. Archiving an open topic also ends it.",
         "operationId": "archive_topic",
         "parameters": [
           {
@@ -2500,6 +2500,49 @@
         }
       }
     },
+    "/memory/topics/{topic_id}/close": {
+      "post": {
+        "tags": [
+          "memory"
+        ],
+        "summary": "Close Topic",
+        "description": "End one open topic now: requests stop listing it as ongoing, history search still finds it.",
+        "operationId": "close_topic",
+        "parameters": [
+          {
+            "name": "topic_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Topic Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopicOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/memory/topics/archive-small": {
       "post": {
         "tags": [
@@ -2512,7 +2555,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ArchiveSmallIn"
+                "$ref": "#/components/schemas/yggdrasil__admin__memory__GroupIn"
               }
             }
           },
@@ -2525,6 +2568,48 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ArchiveSmallOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/memory/topics/close-open": {
+      "post": {
+        "tags": [
+          "memory"
+        ],
+        "summary": "Close Open Topics",
+        "description": "End every open topic of the group now.",
+        "operationId": "close_open_topics",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/yggdrasil__admin__memory__GroupIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloseOpenOut"
                 }
               }
             }
@@ -4357,19 +4442,6 @@
         ],
         "title": "ArchiveIn"
       },
-      "ArchiveSmallIn": {
-        "properties": {
-          "group_id": {
-            "type": "integer",
-            "title": "Group Id"
-          }
-        },
-        "type": "object",
-        "required": [
-          "group_id"
-        ],
-        "title": "ArchiveSmallIn"
-      },
       "ArchiveSmallOut": {
         "properties": {
           "archived": {
@@ -4694,6 +4766,19 @@
         ],
         "title": "BridgeCall",
         "description": "A bot tool (or ``media``, a fetch of an attachment's bytes) that code in a workspace called through the tool\nbridge. Kept on the ``sh`` / ``py`` tool entry whose code made it (a job's on an event entry); like entries, it\ncarries arguments and result text only in ``full`` mode."
+      },
+      "CloseOpenOut": {
+        "properties": {
+          "closed": {
+            "type": "integer",
+            "title": "Closed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "closed"
+        ],
+        "title": "CloseOpenOut"
       },
       "DecideIn": {
         "properties": {
@@ -5302,12 +5387,12 @@
               }
             ],
             "title": "Archive Reason",
-            "description": "low 重要度低于阈值，duplicate 与另一条重复，cap 超出每人上限，outdated 被新消息推翻"
+            "description": "low 重要度低于阈值，duplicate 与另一条重复，cap 超出每人上限，outdated 被新消息推翻，manual 有人要求拿掉"
           },
           "locked": {
             "type": "boolean",
             "title": "Locked",
-            "description": "管理员恢复过：整理任务不再归档它"
+            "description": "管理员恢复过，或有人要求记下、改写过：整理任务不再归档它"
           }
         },
         "type": "object",
@@ -5519,35 +5604,6 @@
           "count"
         ],
         "title": "GroupCount"
-      },
-      "GroupIn": {
-        "properties": {
-          "name": {
-            "type": "string",
-            "title": "Name",
-            "default": ""
-          },
-          "enabled": {
-            "type": "boolean",
-            "title": "Enabled",
-            "default": false
-          },
-          "settings": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Settings",
-            "description": "省略则保留原有覆盖"
-          }
-        },
-        "type": "object",
-        "title": "GroupIn"
       },
       "GroupOut": {
         "properties": {
@@ -9914,6 +9970,48 @@
           "jobs"
         ],
         "title": "WorkspaceOut"
+      },
+      "yggdrasil__admin__groups__GroupIn": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "default": ""
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": false
+          },
+          "settings": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settings",
+            "description": "省略则保留原有覆盖"
+          }
+        },
+        "type": "object",
+        "title": "GroupIn"
+      },
+      "yggdrasil__admin__memory__GroupIn": {
+        "properties": {
+          "group_id": {
+            "type": "integer",
+            "title": "Group Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "group_id"
+        ],
+        "title": "GroupIn"
       }
     }
   }

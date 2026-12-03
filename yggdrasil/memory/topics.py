@@ -206,7 +206,7 @@ async def _apply(
                 topic.summary = summary
             if op.keywords:
                 topic.keywords = [k.strip() for k in op.keywords if k.strip()][:10]
-            topic.status = "open"
+            # Its status stays: a topic ended or archived by hand while the model was segmenting is not reopened.
         changed.append(topic)
     return changed
 

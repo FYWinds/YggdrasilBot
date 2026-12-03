@@ -3,7 +3,6 @@ from typing import Any
 
 from pgvector.sqlalchemy import HALFVEC
 from sqlalchemy import (
-    ARRAY,
     BigInteger,
     Float,
     ForeignKey,
@@ -15,6 +14,7 @@ from sqlalchemy import (
     UniqueConstraint,
     false,
 )
+from sqlalchemy.dialects.postgresql import ARRAY  # the generic ARRAY has no contains()
 from sqlalchemy.orm import Mapped, mapped_column
 
 from yggdrasil.db.base import EMBED_DIM, Base, TimestampMixin
@@ -149,8 +149,9 @@ class UserProfileFact(Base, TimestampMixin):
     scored_at: Mapped[datetime | None]
     # Archived facts are soft-deleted: hidden from the agent and the profile updater, restorable in the console.
     archived_at: Mapped[datetime | None]
-    archive_reason: Mapped[str | None] = mapped_column(Text)  # low | duplicate | cap | outdated
-    locked: Mapped[bool] = mapped_column(default=False, server_default=false())  # restored by an admin: kept
+    archive_reason: Mapped[str | None] = mapped_column(Text)  # low | duplicate | cap | outdated | manual
+    # Restored by an admin, or written on someone's request (the memory skill): the pipelines keep it.
+    locked: Mapped[bool] = mapped_column(default=False, server_default=false())
 
 
 class MemoryVector(Base):

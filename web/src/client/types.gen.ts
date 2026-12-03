@@ -96,16 +96,6 @@ export type ArchiveIn = {
 };
 
 /**
- * ArchiveSmallIn
- */
-export type ArchiveSmallIn = {
-    /**
-     * Group Id
-     */
-    group_id: number;
-};
-
-/**
  * ArchiveSmallOut
  */
 export type ArchiveSmallOut = {
@@ -264,6 +254,16 @@ export type BridgeCall = {
     } & HitsDisplay) | ({
         kind: 'images';
     } & ImagesDisplay) | null;
+};
+
+/**
+ * CloseOpenOut
+ */
+export type CloseOpenOut = {
+    /**
+     * Closed
+     */
+    closed: number;
 };
 
 /**
@@ -554,13 +554,13 @@ export type FactOut = {
     /**
      * Archive Reason
      *
-     * low 重要度低于阈值，duplicate 与另一条重复，cap 超出每人上限，outdated 被新消息推翻
+     * low 重要度低于阈值，duplicate 与另一条重复，cap 超出每人上限，outdated 被新消息推翻，manual 有人要求拿掉
      */
     archive_reason: string | null;
     /**
      * Locked
      *
-     * 管理员恢复过：整理任务不再归档它
+     * 管理员恢复过，或有人要求记下、改写过：整理任务不再归档它
      */
     locked: boolean;
 };
@@ -693,28 +693,6 @@ export type GroupCount = {
      * Count
      */
     count: number;
-};
-
-/**
- * GroupIn
- */
-export type GroupIn = {
-    /**
-     * Name
-     */
-    name?: string;
-    /**
-     * Enabled
-     */
-    enabled?: boolean;
-    /**
-     * Settings
-     *
-     * 省略则保留原有覆盖
-     */
-    settings?: {
-        [key: string]: unknown;
-    } | null;
 };
 
 /**
@@ -3393,6 +3371,38 @@ export type WorkspaceOut = {
     jobs: Array<string>;
 };
 
+/**
+ * GroupIn
+ */
+export type YggdrasilAdminGroupsGroupIn = {
+    /**
+     * Name
+     */
+    name?: string;
+    /**
+     * Enabled
+     */
+    enabled?: boolean;
+    /**
+     * Settings
+     *
+     * 省略则保留原有覆盖
+     */
+    settings?: {
+        [key: string]: unknown;
+    } | null;
+};
+
+/**
+ * GroupIn
+ */
+export type YggdrasilAdminMemoryGroupIn = {
+    /**
+     * Group Id
+     */
+    group_id: number;
+};
+
 export type GetMeData = {
     body?: never;
     path?: never;
@@ -4215,7 +4225,7 @@ export type DeleteGroupResponses = {
 export type DeleteGroupResponse = DeleteGroupResponses[keyof DeleteGroupResponses];
 
 export type UpsertGroupData = {
-    body: GroupIn;
+    body: YggdrasilAdminGroupsGroupIn;
     path: {
         /**
          * Group Id
@@ -4917,8 +4927,38 @@ export type ArchiveTopicResponses = {
 
 export type ArchiveTopicResponse = ArchiveTopicResponses[keyof ArchiveTopicResponses];
 
+export type CloseTopicData = {
+    body?: never;
+    path: {
+        /**
+         * Topic Id
+         */
+        topic_id: number;
+    };
+    query?: never;
+    url: '/memory/topics/{topic_id}/close';
+};
+
+export type CloseTopicErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type CloseTopicError = CloseTopicErrors[keyof CloseTopicErrors];
+
+export type CloseTopicResponses = {
+    /**
+     * Successful Response
+     */
+    200: TopicOut;
+};
+
+export type CloseTopicResponse = CloseTopicResponses[keyof CloseTopicResponses];
+
 export type ArchiveSmallTopicsData = {
-    body: ArchiveSmallIn;
+    body: YggdrasilAdminMemoryGroupIn;
     path?: never;
     query?: never;
     url: '/memory/topics/archive-small';
@@ -4941,6 +4981,31 @@ export type ArchiveSmallTopicsResponses = {
 };
 
 export type ArchiveSmallTopicsResponse = ArchiveSmallTopicsResponses[keyof ArchiveSmallTopicsResponses];
+
+export type CloseOpenTopicsData = {
+    body: YggdrasilAdminMemoryGroupIn;
+    path?: never;
+    query?: never;
+    url: '/memory/topics/close-open';
+};
+
+export type CloseOpenTopicsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type CloseOpenTopicsError = CloseOpenTopicsErrors[keyof CloseOpenTopicsErrors];
+
+export type CloseOpenTopicsResponses = {
+    /**
+     * Successful Response
+     */
+    200: CloseOpenOut;
+};
+
+export type CloseOpenTopicsResponse = CloseOpenTopicsResponses[keyof CloseOpenTopicsResponses];
 
 export type ListDigestsData = {
     body?: never;

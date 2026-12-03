@@ -1,12 +1,22 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { endOfDay, startOfDay } from "date-fns";
-import { ArchiveIcon, ArchiveRestoreIcon, LockIcon, LockOpenIcon, PencilIcon, PlusIcon } from "lucide-react";
+import {
+  ArchiveIcon,
+  ArchiveRestoreIcon,
+  CircleStopIcon,
+  LockIcon,
+  LockOpenIcon,
+  PencilIcon,
+  PlusIcon,
+} from "lucide-react";
 import { type ReactNode, useState } from "react";
 import type { DateRange } from "react-day-picker";
 import { toast } from "sonner";
 import {
   archiveSmallTopicsMutation,
   archiveTopicMutation,
+  closeOpenTopicsMutation,
+  closeTopicMutation,
   createGlossaryTermMutation,
   deleteGlossaryTermMutation,
   deleteProfileFactMutation,
@@ -143,6 +153,11 @@ function Topics({ groupId, group }: TabProps) {
     ...archiveSmallTopicsMutation(),
     onSuccess: (r) => toast.success(`归档了 ${r.archived} 个话题`),
   });
+  const close = useMutation(closeTopicMutation());
+  const closeOpen = useMutation({
+    ...closeOpenTopicsMutation(),
+    onSuccess: (r) => toast.success(`结束了 ${r.closed} 个话题`),
+  });
   const set = (patch: Partial<TopicFilters>) => {
     setFilters({ ...filters, ...patch });
     setOffset(0);
@@ -219,7 +234,26 @@ function Topics({ groupId, group }: TabProps) {
         <Button variant="ghost" onClick={() => set(NO_FILTERS)}>
           清空筛选
         </Button>
-        <div className="ml-auto">
+        <div className="ml-auto flex gap-2">
+          <Hint content={groupId === null ? "先选择群" : null}>
+            <span>
+              {groupId === null ? (
+                <Button variant="outline" disabled>
+                  <CircleStopIcon data-icon="inline-start" /> 结束进行中话题
+                </Button>
+              ) : (
+                <ConfirmButton
+                  variant="outline"
+                  size="default"
+                  title={`结束群 ${groupId} 全部进行中的话题？`}
+                  description="这些话题立刻结束，不再出现在请求的「进行中的话题」里，历史搜索仍能搜到。之后的聊天会开成新的话题。"
+                  onConfirm={() => closeOpen.mutate({ body: { group_id: groupId } })}
+                >
+                  <CircleStopIcon data-icon="inline-start" /> 结束进行中话题
+                </ConfirmButton>
+              )}
+            </span>
+          </Hint>
           <Hint content={groupId === null ? "先选择群" : null}>
             <span>
               {groupId === null ? (
@@ -290,11 +324,22 @@ function Topics({ groupId, group }: TabProps) {
                 <p className="mt-1 text-xs text-muted-foreground">关键词：{t.keywords.join("、")}</p>
               )}
             </div>
-            {t.status !== "open" && (
+            <div className="flex shrink-0 gap-2">
+              {t.status === "open" && (
+                <Hint content="不再作为进行中的话题进入请求，历史搜索仍能搜到">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={close.isPending}
+                    onClick={() => close.mutate({ path: { topic_id: t.id } })}
+                  >
+                    <CircleStopIcon data-icon="inline-start" /> 结束
+                  </Button>
+                </Hint>
+              )}
               <Button
                 size="sm"
                 variant={t.status === "archived" ? "default" : "outline"}
-                className="shrink-0"
                 disabled={archive.isPending}
                 onClick={() =>
                   archive.mutate({ path: { topic_id: t.id }, body: { archived: t.status !== "archived" } })
@@ -303,7 +348,7 @@ function Topics({ groupId, group }: TabProps) {
                 {t.status === "archived" ? <ArchiveRestoreIcon data-icon="inline-start" /> : <ArchiveIcon data-icon="inline-start" />}
                 {t.status === "archived" ? "恢复" : "归档"}
               </Button>
-            )}
+            </div>
           </li>
         ))}
       </ol>
@@ -613,6 +658,7 @@ const ARCHIVE_REASON: Record<string, string> = {
   duplicate: "与另一条重复",
   cap: "超出每人上限",
   outdated: "被新消息推翻",
+  manual: "有人要求拿掉",
 };
 
 function ProfileDialog({ group_id, user_id, onClose }: { group_id: number; user_id: number; onClose: () => void }) {
@@ -689,9 +735,11 @@ function ProfileDialog({ group_id, user_id, onClose }: { group_id: number; user_
                             </span>
                           ),
                           f.locked && (
-                            <Badge variant="outline">
-                              <LockIcon /> 管理员恢复
-                            </Badge>
+                            <Hint content="管理员恢复过，或有人要求记下、改写过：整理任务不再归档它">
+                              <Badge variant="outline">
+                                <LockIcon /> 已锁定
+                              </Badge>
+                            </Hint>
                           ),
                         ]}
                       />

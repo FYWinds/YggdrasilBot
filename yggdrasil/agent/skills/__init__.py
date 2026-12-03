@@ -15,10 +15,10 @@ from collections.abc import Callable
 from pydantic_ai.capabilities import AbstractCapability
 
 from yggdrasil.agent.deps import Deps
-from yggdrasil.agent.skills import draw, qq
+from yggdrasil.agent.skills import draw, memory, qq
 from yggdrasil.settings import Settings
 
-SKILLS: dict[str, Callable[[], AbstractCapability[Deps]]] = {qq.ID: qq.capability}
+SKILLS: dict[str, Callable[[], AbstractCapability[Deps]]] = {qq.ID: qq.capability, memory.ID: memory.capability}
 
 
 def skill_names(settings: Settings, handler: str, group_id: int | None) -> list[str]:

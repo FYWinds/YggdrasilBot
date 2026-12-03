@@ -161,7 +161,8 @@ class ToolSettings(BaseModel):
         default_factory=list,
         description="按需加载的技能（只在群聊 chat 生效）：平时只在提示词里占一行目录，模型需要时才加载它的工具和说明。"
         "qq 是 QQ 群的信息和操作：成员资料、群和成员头像、群公告和精华消息、群文件（列出、读取、把工作区里的文件上传到"
-        "群文件）、戳一戳请求者",
+        "群文件）、戳一戳请求者；memory 是整理记忆：群友改自己的画像（纠正、补充、删除事实，清空，停止记录），"
+        "超级用户还能改话题（结束、归档、改标题摘要、调重要度）、词典和别人的画像",
     )
     slow_tools: list[str] = Field(
         default_factory=lambda: [

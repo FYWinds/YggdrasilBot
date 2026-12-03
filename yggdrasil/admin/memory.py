@@ -5,7 +5,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import ColumnElement, delete, func, or_, select
+from sqlalchemy import ColumnElement, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from yggdrasil.admin.auth import Actor
@@ -119,14 +119,14 @@ class ArchiveIn(BaseModel):
 
 @router.post("/topics/{topic_id}/archive")
 async def archive_topic(topic_id: int, body: ArchiveIn, actor: Actor) -> TopicOut:
-    """Archive (hide from the agent) or restore one finished topic."""
+    """Archive (hide from the agent) or restore one topic. Archiving an open topic also ends it."""
     async with change(actor, "topic", "archive" if body.archived else "restore", topic_id) as c:
         t = await c.session.get(Topic, topic_id)
         if t is None:
             raise not_found("话题")
-        if t.status == "open":
-            raise conflict("进行中的话题不能归档，等它结束")
         if body.archived:
+            if t.status == "open":
+                t.closed_at = datetime.now(UTC)
             t.status = "archived"
         elif t.status == "archived":
             # Profiles skip archived topics; a restored one is new to them (see Topic.closed_at). The restore
@@ -138,7 +138,22 @@ async def archive_topic(topic_id: int, body: ArchiveIn, actor: Actor) -> TopicOu
     return _topic_out(t)
 
 
-class ArchiveSmallIn(BaseModel):
+@router.post("/topics/{topic_id}/close")
+async def close_topic(topic_id: int, actor: Actor) -> TopicOut:
+    """End one open topic now: requests stop listing it as ongoing, history search still finds it."""
+    async with change(actor, "topic", "close", topic_id) as c:
+        t = await c.session.get(Topic, topic_id)
+        if t is None:
+            raise not_found("话题")
+        if t.status != "open":
+            raise conflict("这个话题已经结束了")
+        t.status, t.closed_at = "closed", datetime.now(UTC)
+        await c.session.flush()
+        await c.session.refresh(t)
+    return _topic_out(t)
+
+
+class GroupIn(BaseModel):
     group_id: int
 
 
@@ -147,12 +162,30 @@ class ArchiveSmallOut(BaseModel):
 
 
 @router.post("/topics/archive-small")
-async def archive_small_topics(body: ArchiveSmallIn, actor: Actor) -> ArchiveSmallOut:
+async def archive_small_topics(body: GroupIn, actor: Actor) -> ArchiveSmallOut:
     """Apply the group's current archive thresholds (size and curation weight) to its finished topics."""
     async with change(actor, "topic", "archive_small", body.group_id) as c:
         n = await topics.archive_closed(c.session, body.group_id)
         c.detail = {"group_id": body.group_id, "archived": n}
     return ArchiveSmallOut(archived=n)
+
+
+class CloseOpenOut(BaseModel):
+    closed: int
+
+
+@router.post("/topics/close-open")
+async def close_open_topics(body: GroupIn, actor: Actor) -> CloseOpenOut:
+    """End every open topic of the group now."""
+    async with change(actor, "topic", "close_open", body.group_id) as c:
+        result = await c.session.execute(
+            update(Topic)
+            .where(Topic.group_id == body.group_id, Topic.status == "open")
+            .values(status="closed", closed_at=func.now())
+        )
+        n = result.rowcount or 0  # pyright: ignore[reportAttributeAccessIssue]
+        c.detail = {"group_id": body.group_id, "closed": n}
+    return CloseOpenOut(closed=n)
 
 
 class DigestOut(BaseModel):
@@ -347,9 +380,10 @@ class FactOut(BaseModel):
     weight: float | None = Field(description="重要度，佐证消息多的略高；排序时还会按时间衰减")
     archived_at: datetime | None = Field(description="归档时间；归档的事实 agent 和画像更新都看不到")
     archive_reason: str | None = Field(
-        description="low 重要度低于阈值，duplicate 与另一条重复，cap 超出每人上限，outdated 被新消息推翻"
+        description="low 重要度低于阈值，duplicate 与另一条重复，cap 超出每人上限，outdated 被新消息推翻，"
+        "manual 有人要求拿掉"
     )
-    locked: bool = Field(description="管理员恢复过：整理任务不再归档它")
+    locked: bool = Field(description="管理员恢复过，或有人要求记下、改写过：整理任务不再归档它")
 
 
 class ProfileDetail(ProfileOut):
