@@ -1,5 +1,5 @@
-"""Sticker drops: the weighted sample, the gates and the decision (``stickers.drop.maybe_drop``), and the bot sending
-the queued pick as a sticker."""
+"""Sticker drops: the candidates (nearest to the chat, or the weighted sample), the gates and the decision
+(``stickers.drop.maybe_drop``), sticker vectors, and the bot sending the queued pick as a sticker."""
 
 import json
 import random
@@ -13,18 +13,18 @@ import fakeredis
 import pytest
 from sqlalchemy import delete, select, update
 
-from tests.support.db import insert_message, purge_groups
+from tests.support.db import insert_message, purge_groups, unit_vector
 from tests.support.files import png
 from tests.support.groups import fresh_group
 from tests.support.qq import FakeQQ
-from yggdrasil.db.models import Message, Sticker, StickerBlob, StickerDrop, StickerUsage
+from yggdrasil.db.models import MemoryVector, Message, Sticker, StickerBlob, StickerDrop, StickerUsage
 from yggdrasil.db.session import get_session
 from yggdrasil.ingest.writer import IncomingMessage
 from yggdrasil.llm import registry
 from yggdrasil.qq import client as qq_client
 from yggdrasil.qq.model import Login, QQError
 from yggdrasil.runtime import GroupInfo, Route, Snapshot
-from yggdrasil.stickers import drop
+from yggdrasil.stickers import drop, retrieval
 
 NOW = datetime(2026, 11, 19, 4, 0, tzinfo=UTC)  # 12:00 in Asia/Shanghai
 
@@ -57,11 +57,20 @@ ON = {
 
 @pytest.fixture
 async def stickers() -> AsyncIterator[list[int]]:
-    """Two sendable stickers the group has used, plus one disabled; their ids (sendable first)."""
-    refs = [uuid.uuid4().hex for _ in range(3)]
+    """Three sendable stickers the group has used, plus one disabled and one flagged unsafe; their ids (sendable
+    first)."""
+    refs = [uuid.uuid4().hex for _ in range(5)]
     async with get_session() as session:
         rows = [
-            Sticker(kind="image", ref=ref, status="ready", description=f"表情{i}", usage="接梗", enabled=i < 2)
+            Sticker(
+                kind="image",
+                ref=ref,
+                status="ready",
+                description=f"表情{i}",
+                usage="接梗",
+                enabled=i != 3,
+                unsafe_category="sexual" if i == 4 else "",
+            )
             for i, ref in enumerate(refs)
         ]
         session.add_all(rows)
@@ -135,7 +144,8 @@ async def test_a_fitting_moment_queues_a_pick_within_the_gap_and_the_daily_cap(
     first = await drop.maybe_drop(GROUP, now=NOW)
     assert (first.outcome, first.sticker_id) == ("sent", stickers[0])
     [request] = decisions.requests
-    assert sorted(request["questions"]["pick"]["criteria"]) == sorted(f"s{i}" for i in stickers[:2])  # not disabled
+    # not the disabled one, nor the one flagged unsafe
+    assert sorted(request["questions"]["pick"]["criteria"]) == sorted(f"s{i}" for i in stickers[:3])
     assert "哈哈哈笑死" in request["state"]["群聊最近的消息"]
 
     assert (await drop.maybe_drop(GROUP, now=NOW + timedelta(minutes=10))).outcome == "gap"
@@ -147,9 +157,76 @@ async def test_a_fitting_moment_queues_a_pick_within_the_gap_and_the_daily_cap(
         (GROUP, stickers[1]),
     ]
     assert [(d.outcome, d.fit, d.sticker_id, sorted(d.candidates), d.cost) for d in await _drops()] == [
-        ("sent", 0.9, stickers[0], sorted(stickers[:2]), 0.00001),
-        ("sent", 0.9, stickers[1], sorted(stickers[:2]), 0.00001),
+        ("sent", 0.9, stickers[0], sorted(stickers[:3]), 0.00001),
+        ("sent", 0.9, stickers[1], sorted(stickers[:3]), 0.00001),
     ]
+
+
+@pytest.mark.db
+async def test_the_candidates_are_the_stickers_nearest_to_the_chat_less_the_ones_just_sent(
+    stickers: list[int],
+    decisions: Decisions,
+    snapshot: Callable[..., Snapshot],
+    search_space: int,
+    fake_redis: fakeredis.FakeAsyncRedis,
+) -> None:
+    far, near, mid = stickers[:3]
+    async with get_session() as session:
+        for sticker_id, cos in ((far, 0.2), (near, 0.9), (mid, 0.6), (stickers[4], 0.99)):  # the last one is unsafe
+            vector = unit_vector(cos)
+            session.add(
+                MemoryVector(kind="sticker", ref_id=sticker_id, space_id=search_space, group_id=0, embedding=vector)
+            )
+    _install(snapshot, candidates=2, active_within_minutes=60)
+
+    async def offered(minute: int, answers: dict[str, Any], seed: int) -> list[str]:
+        await insert_message(GROUP, "笑死", sent_at=NOW + timedelta(minutes=minute, seconds=-30))
+        decisions.answers.append(answers)
+        await drop.maybe_drop(GROUP, now=NOW + timedelta(minutes=minute), rng=random.Random(seed))
+        return list(decisions.requests[-1]["questions"]["pick"]["criteria"])
+
+    assert await offered(0, _answers(0.9, f"s{near}"), seed=0) == [f"s{near}", f"s{mid}"]  # nearest first; sent
+    # Sent once this week, it stays in with probability 0.2: seed 0 draws 0.84 first (out), seed 1 draws 0.13 (in).
+    assert await offered(20, _answers(0.1, f"s{mid}"), seed=0) == [f"s{mid}", f"s{far}"]
+    assert await offered(25, _answers(0.1, f"s{near}"), seed=1) == [f"s{near}", f"s{mid}"]
+    assert (await _drops())[0].candidates == [near, mid]
+
+
+@pytest.mark.db
+async def test_without_usable_vectors_the_candidates_are_the_weighted_sample(
+    stickers: list[int],
+    decisions: Decisions,
+    snapshot: Callable[..., Snapshot],
+    search_space: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install(snapshot, candidates=2, chance=0.0, active_within_minutes=60)
+
+    async def offered(minute: int) -> set[str]:
+        await insert_message(GROUP, "笑死", sent_at=NOW + timedelta(minutes=minute, seconds=-30))
+        decisions.answers.append(_answers(0.9, f"s{stickers[0]}"))
+        await drop.maybe_drop(GROUP, now=NOW + timedelta(minutes=minute))
+        return set(decisions.requests[-1]["questions"]["pick"]["criteria"])
+
+    sendable = {f"s{i}" for i in stickers[:3]}
+    first = await offered(0)  # no sticker has a vector yet
+    assert len(first) == 2
+    assert first < sendable
+
+    assert (await retrieval.embed_pending())["embedded"] >= len(stickers)  # every tagged sticker, sendable or not
+    async with get_session() as session:
+        embedded = await session.scalars(
+            select(MemoryVector.ref_id).where(MemoryVector.kind == "sticker", MemoryVector.space_id == search_space)
+        )
+        assert set(stickers) <= set(embedded)
+
+    async def down(texts: list[str], **_: Any) -> list[list[float]]:
+        raise TimeoutError
+
+    monkeypatch.setattr(registry, "embed", down)  # an embedding outage does not stop the drops
+    second = await offered(5)
+    assert len(second) == 2
+    assert second < sendable
 
 
 @pytest.mark.db

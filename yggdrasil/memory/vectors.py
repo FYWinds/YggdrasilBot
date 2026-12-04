@@ -45,10 +45,10 @@ def digest_text(day: date, summary: str) -> str:
     return f"{day:%Y-%m-%d} 群聊摘要\n{summary}"
 
 
-def query_text(model: str, query: str) -> str:
+def query_text(model: str, query: str, instruction: str = "给定一个群聊记录检索问题，找出相关的聊天内容") -> str:
     """Qwen3-Embedding wants an instruction on the query side only (documents are embedded raw)."""
     if "qwen3-embedding" in model.lower():
-        return f"Instruct: 给定一个群聊记录检索问题，找出相关的聊天内容\nQuery: {query}"
+        return f"Instruct: {instruction}\nQuery: {query}"
     return query
 
 

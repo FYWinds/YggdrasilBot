@@ -155,7 +155,8 @@ class UserProfileFact(Base, TimestampMixin):
 
 
 class MemoryVector(Base):
-    """One embedding per (kind, ref, space). ``kind``: chunk | topic | glossary | digest."""
+    """One embedding per (kind, ref, space). ``kind``: chunk | topic | glossary | digest, and ``sticker`` under group
+    0 (``stickers.retrieval``)."""
 
     __tablename__ = "memory_vectors"
     __table_args__ = (

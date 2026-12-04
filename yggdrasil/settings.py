@@ -354,8 +354,8 @@ class MemorySettings(BaseModel):
 
 class StickerDropSettings(BaseModel):
     """Now and then a sticker: every few minutes, once enough new messages came in, a decision model (route
-    ``sticker_pick``) judges whether the chat invites one and picks it from a weighted sample of the collected
-    stickers."""
+    ``sticker_pick``) judges whether the chat invites one and picks it from the collected stickers nearest to the
+    chat."""
 
     enabled: bool = Field(
         default=False,
@@ -380,11 +380,12 @@ class StickerDropSettings(BaseModel):
         default=50,
         ge=2,
         le=255,
-        description="每次加权抽多少张表情给模型挑：用得多的权重高（按对数压缩，冷门的也抽得到），bot 最近发过的权重低",
+        description="每次给模型挑多少张表情：取和最近几条聊天最接近的，bot 最近发过的大多不再入选；"
+        "没有嵌入模型时改为加权随机抽（用得多的权重高，按对数压缩；bot 最近发过的权重低）",
     )
     group_only: bool = Field(
         default=False,
-        description="只从本群发过的表情里挑，按本群的使用次数加权；关闭时用所有群收集到的表情，按总使用次数加权",
+        description="只从本群发过的表情里挑，使用次数按本群算；关闭时用所有群收集到的表情，使用次数按总数算",
     )
     context_messages: int = Field(default=30, ge=5, le=100, description="给模型看的最近消息条数")
 

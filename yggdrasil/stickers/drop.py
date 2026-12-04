@@ -2,14 +2,17 @@
 
 A check goes on once ``min_new_messages`` messages from members came in since the last decision. Cheap gates first
 (daily cap, gap since the last one, the chat still active), then one call to a decision model (route
-``sticker_pick``, e.g. Jev on OpenRouter's Decisions API) with the recent chat and a weighted sample of the collected
+``sticker_pick``, e.g. Jev on OpenRouter's Decisions API) with the recent chat and ``candidates`` of the collected
 stickers. It answers whether a sticker fits now (a probability, held against ``min_fit``) and which one; a final dice
 roll (``chance``) keeps the bot from replying to every lively stretch. The pick goes to a Redis list that the bot
 process sends from (the worker has no QQ connection).
 
-Sample weights: ``1 + ln(1 + uses)``, so a sticker sent 200 times weighs about 4x one sent once, and each send by the
-bot in the past week multiplies it by ``REPEAT_PENALTY``. Uses are counted across all groups, or only in the group
-(which then picks only from its own stickers) with ``group_only``; the bot's own sends never count.
+Candidates: the stickers whose tags are nearest to the last messages (``stickers.retrieval``); one the bot sent ``n``
+times in the past week takes part with probability ``REPEAT_PENALTY ** n``. Without sticker vectors (no embedding
+route, the embedding call failing) it is a weighted sample instead: ``1 + ln(1 + uses)``, so a sticker sent 200 times
+weighs about 4x one sent once, times ``REPEAT_PENALTY`` for each send by the bot in the past week. Uses are counted
+across all groups, or only in the group with ``group_only``, which also limits either way to the group's own
+stickers; the bot's own sends never count. A sticker flagged unsafe at tagging is never a candidate.
 """
 
 import asyncio
@@ -32,6 +35,7 @@ from yggdrasil.llm import registry
 from yggdrasil.memory.common import LOCAL_TZ, format_line, people_for
 from yggdrasil.memory.search import VIEW_COLUMNS, MessageView
 from yggdrasil.runtime import snapshot
+from yggdrasil.stickers import retrieval
 
 TASK = "sticker_pick"
 OUTBOX = "ygg:sticker_drop:outbox"
@@ -44,6 +48,8 @@ POLL_S = 2
 # Short lines and criteria keep the request under ~32 KB of text, past which Jev switches to a slower, less accurate
 # long-context mode (UTF-8 Chinese is 3 bytes a character).
 LINE_MAX_CHARS = 80
+# How much of the chat the candidates are retrieved for: the fit question is about "the last few messages" too.
+QUERY_MESSAGES = 8
 
 
 def sent_key(group_id: int) -> str:
@@ -91,6 +97,19 @@ def sample[T](items: Sequence[T], weights: Sequence[float], k: int, rng: random.
     return [items[i] for _, i in keyed[:k]]
 
 
+async def _nearest(
+    candidates: Sequence[Candidate], recent: Sequence[MessageView], repeats: dict[int, int], k: int, rng: random.Random
+) -> list[Candidate] | None:
+    """The ``k`` candidates nearest to the last messages, nearest first. None when ``k`` covers them all anyway or
+    the vectors cannot tell (``retrieval.nearest``)."""
+    if len(candidates) <= k:
+        return None
+    by_id = {c.id: c for c in candidates if not (n := repeats.get(c.id)) or rng.random() < REPEAT_PENALTY**n}
+    chat = "\n".join(f"{v.sender_name}: {v.text[:LINE_MAX_CHARS]}" for v in recent[-QUERY_MESSAGES:])
+    near = await retrieval.nearest(list(by_id), chat, k)
+    return None if near is None else [by_id[i] for i in near]
+
+
 def _local_midnight(now: datetime) -> datetime:
     return now.astimezone(LOCAL_TZ).replace(hour=0, minute=0, second=0, microsecond=0)
 
@@ -124,12 +143,13 @@ async def _new_messages(group_id: int, after_id: int, limit: int, since: datetim
 
 
 async def _candidates(group_id: int, *, group_only: bool) -> list[Candidate]:
-    """Every sendable sticker (tagged, enabled, image kept) with its use count: everywhere, or with ``group_only``
-    only the group's own stickers and their count there."""
+    """Every sendable sticker (tagged, not flagged unsafe, enabled, image kept) with its use count: everywhere, or
+    with ``group_only`` only the group's own stickers and their count there."""
     query = select(Sticker.id).where(
         Sticker.kind == "image",
         Sticker.status == "ready",
         Sticker.enabled.is_(True),
+        Sticker.unsafe_category == "",
         exists().where(StickerBlob.sticker_id == Sticker.id),
     )
     if group_only:
@@ -197,7 +217,9 @@ async def maybe_drop(group_id: int, *, now: datetime | None = None, rng: random.
     for member, _ in sent:
         sid = int(member.split(":", 1)[0])
         repeats[sid] = repeats.get(sid, 0) + 1
-    picks = sample(candidates, [weight(c.uses, repeats.get(c.id, 0)) for c in candidates], cfg.candidates, rng)
+    picks = await _nearest(candidates, recent, repeats, cfg.candidates, rng) or sample(
+        candidates, [weight(c.uses, repeats.get(c.id, 0)) for c in candidates], cfg.candidates, rng
+    )
     bot_name = settings.persona.name
     people = await people_for(group_id, recent, bot_name=bot_name)
     state = {

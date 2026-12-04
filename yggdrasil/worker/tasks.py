@@ -27,6 +27,7 @@ from yggdrasil.memory.profiles import update_group
 from yggdrasil.memory.topics import consolidate_group
 from yggdrasil.runtime import snapshot
 from yggdrasil.stickers.drop import maybe_drop
+from yggdrasil.stickers.retrieval import embed_pending
 from yggdrasil.stickers.tagging import tag_pending
 from yggdrasil.worker.broker import TIMEZONE, broker
 
@@ -169,13 +170,14 @@ async def define_glossary() -> dict[int, Any]:
 
 @broker.task(task_name="tag_stickers", schedule=_cron("*/5 * * * *"))
 async def tag_stickers() -> dict[str, int]:
-    """Describe, tag and moderate newly collected stickers (task ``sticker``)."""
+    """Describe, tag and moderate newly collected stickers (task ``sticker``), then embed the tagged ones."""
     lock = redis_client().lock("ygg:job:tag_stickers", timeout=1800, blocking=False)
     if not await lock.acquire():
         LOGGER.info("tag_stickers: previous run still going; skipped")
         return {}
     try:
         stats = await tag_pending()
+        stats |= await embed_pending()
     finally:
         try:
             await lock.release()
