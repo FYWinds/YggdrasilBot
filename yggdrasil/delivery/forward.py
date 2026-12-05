@@ -1,6 +1,6 @@
 """Replies as merged forwards: Markdown stripping and splitting, the nodes (sections with the pictures they embed,
 attached pictures, sources, metadata), the send, and recovering a forward QQ didn't confirm from the group's history;
-when it failed, the answer goes out once as plain text."""
+one QQ rejects is tried again, then without its pictures, and only then goes out once as plain text."""
 
 import asyncio
 import base64
@@ -15,7 +15,7 @@ from yggdrasil.core.log import LOGGER
 from yggdrasil.delivery.send import SEND_IMAGE_TIMEOUT_S, MessageDropped, notify_dropped, record_self, send_text
 from yggdrasil.qq import segments as seg
 from yggdrasil.qq.client import QQ
-from yggdrasil.qq.model import Dropped, Node, QQError, Unconfirmed
+from yggdrasil.qq.model import Dropped, Node, QQError, Sent, Unconfirmed
 from yggdrasil.qq.segments import ForwardNodeData, Segment
 from yggdrasil.settings import InteractionSettings
 
@@ -179,6 +179,11 @@ SEND_FORWARD_TIMEOUT_S = SEND_IMAGE_TIMEOUT_S
 FORWARD_CHECK_DELAYS_S = (0.0, 5.0, 10.0)
 _HISTORY_PAGE = 30
 _CLOCK_SKEW_S = 5
+# A forward QQ rejects is sent again after this pause, and once more without its pictures. 2026-12-05: a rendered
+# picture's upload failed ("highway upload error_code=101"), the whole answer went out as one 742-character text
+# without it, and the same picture went through a minute later.
+RETRY_PAUSE_S = 3.0
+NO_PICTURES = "（这里的图片没能发出来。）"
 
 
 def _forward_id(segments: list[Segment]) -> str:
@@ -270,6 +275,40 @@ def _record_forward(
     record_self(group_id, self_id, nickname, message_id, [{"type": "forward", "data": data}])
 
 
+def _has_picture(node: Node) -> bool:
+    return any(s["type"] == "image" for s in node.segments)
+
+
+def _without_pictures(nodes: list[Node]) -> list[Node]:
+    """``nodes`` less the picture nodes (captions included), a note standing where the first one was."""
+    first = next(i for i, n in enumerate(nodes) if _has_picture(n))
+    note = Node(nodes[first].user_id, nodes[first].name, [seg.text(NO_PICTURES)])
+    return [note if i == first else n for i, n in enumerate(nodes) if i == first or not _has_picture(n)]
+
+
+async def _post(qq: QQ, group_id: int | None, user_id: int, nodes: list[Node]) -> tuple[list[Node], Sent | QQError]:
+    """Send ``nodes`` as a forward; one QQ rejects is tried again as it is, then without its pictures. Returns the
+    nodes of the last try and what came of it. ``Dropped`` and ``Unconfirmed`` are not rejections: nothing follows
+    them, a second send could post the answer twice."""
+    *retries, last = [nodes, nodes, *([_without_pictures(nodes)] if any(map(_has_picture, nodes)) else [])]
+    for attempt in retries:
+        try:
+            return attempt, await qq.send_forward(
+                group_id=group_id, user_id=user_id, nodes=attempt, reply_timeout=SEND_FORWARD_TIMEOUT_S
+            )
+        except QQError as e:
+            if isinstance(e, Dropped | Unconfirmed):
+                return attempt, e
+            LOGGER.warning("forward to {} failed ({}); trying again", group_id or user_id, e)
+            await asyncio.sleep(RETRY_PAUSE_S)
+    try:
+        return last, await qq.send_forward(
+            group_id=group_id, user_id=user_id, nodes=last, reply_timeout=SEND_FORWARD_TIMEOUT_S
+        )
+    except QQError as e:
+        return last, e
+
+
 async def send_forward(
     qq: QQ,
     *,
@@ -285,70 +324,70 @@ async def send_forward(
 ) -> int | None:
     """The reply as a merged forward; returns the QQ id of what was sent.
 
-    A group forward QQ didn't confirm (``Unconfirmed``: no answer within ``SEND_FORWARD_TIMEOUT_S``, or a "maybe
-    delivered" failure) is looked for in the group's history; found, and opening with our first node, it counts as
-    sent. Missing from history that reaches back to the send (and carrying no pictures that may still be uploading),
-    or rejected by QQ outright, it failed and the answer goes out once as plain text instead. None: most likely sent
-    (an unconfirmed private forward, or history that can't tell), so it must not be sent again; like ``send_image``.
+    A forward QQ rejects outright is tried again (:func:`_post`). A group forward QQ didn't confirm (``Unconfirmed``:
+    no answer within ``SEND_FORWARD_TIMEOUT_S``, or a "maybe delivered" failure) is looked for in the group's
+    history; found, and opening with our first node, it counts as sent. Missing from history that reaches back to
+    the send (and carrying no pictures that may still be uploading), or rejected every time, it failed and the answer
+    goes out once as plain text instead. None: most likely sent (an unconfirmed private forward, or history that
+    can't tell), so it must not be sent again; like ``send_image``.
     ``images`` and ``attached`` are the pictures, placed as :func:`build_nodes` says.
     """
-    nodes = build_nodes(reply, meta_text, cfg, self_id=self_id, nickname=nickname, images=images, attached=attached)
-    pictures = any(s["type"] == "image" for n in nodes for s in n.segments)
     title = (reply.title or "回复")[:30]  # only for our own message record; never sent as a preview
     target = group_id or user_id
     started = time.time()
-    try:
-        sent = await qq.send_forward(
-            group_id=group_id, user_id=user_id, nodes=nodes, reply_timeout=SEND_FORWARD_TIMEOUT_S
-        )
-    except QQError as e:
-        if group_id is not None and isinstance(e, Dropped):
-            # Not "maybe delivered": QQ answered and posted nothing. The text copy would carry the same content.
-            LOGGER.warning("forward to {} was dropped by QQ: {}", target, e)
-            await notify_dropped(qq, group_id, self_id, nickname)
-            raise MessageDropped(str(e)) from e
-        if not isinstance(e, Unconfirmed):
-            LOGGER.warning("forward to {} failed, sending the answer as text: {}", target, e)
-        elif group_id is None:
-            LOGGER.warning("forward to {} was not confirmed ({}); counting it as sent", target, e)
-            return None
-        else:
-            match await _find_own_forward(qq, group_id, self_id, started, nodes):
-                case (message_id, forward_id):
-                    LOGGER.info(
-                        "forward to {} was not confirmed ({}) but is in the history as {}", target, e, message_id
-                    )
-                    _record_forward(group_id, self_id, nickname, message_id, forward_id, title, nodes, meta_text)
-                    return message_id
-                case "unknown":
-                    LOGGER.warning(
-                        "forward to {} was not confirmed ({}) and the history can't tell; counting it as sent",
-                        target,
-                        e,
-                    )
-                    return None
-                case "absent" if pictures:
-                    # Its pictures may still be uploading (QQ has no overall limit on that): a text copy now could be
-                    # followed by the forward.
-                    LOGGER.warning(
-                        "forward to {} with pictures was not confirmed ({}) and isn't in the history yet; "
-                        "counting it as sent",
-                        target,
-                        e,
-                    )
-                    return None
-                case "absent":
-                    LOGGER.warning(
-                        "forward to {} was not confirmed ({}) and isn't in the history, sending the answer as text",
-                        target,
-                        e,
-                    )
-    else:
+    nodes, outcome = await _post(
+        qq,
+        group_id,
+        user_id,
+        build_nodes(reply, meta_text, cfg, self_id=self_id, nickname=nickname, images=images, attached=attached),
+    )
+    if isinstance(outcome, Sent):
         if group_id is None:
-            return sent.message_id
-        forward_id = sent.forward_id or await _sent_forward_id(qq, group_id, user_id, sent.message_id)
-        _record_forward(group_id, self_id, nickname, sent.message_id, forward_id, title, nodes, meta_text)
-        return sent.message_id
+            return outcome.message_id
+        forward_id = outcome.forward_id or await _sent_forward_id(qq, group_id, user_id, outcome.message_id)
+        _record_forward(group_id, self_id, nickname, outcome.message_id, forward_id, title, nodes, meta_text)
+        return outcome.message_id
+    if group_id is not None and isinstance(outcome, Dropped):
+        # Not "maybe delivered": QQ answered and posted nothing. The text copy would carry the same content.
+        LOGGER.warning("forward to {} was dropped by QQ: {}", target, outcome)
+        await notify_dropped(qq, group_id, self_id, nickname)
+        raise MessageDropped(str(outcome)) from outcome
+    if not isinstance(outcome, Unconfirmed):
+        LOGGER.warning("forward to {} failed, sending the answer as text: {}", target, outcome)
+    elif group_id is None:
+        LOGGER.warning("forward to {} was not confirmed ({}); counting it as sent", target, outcome)
+        return None
+    else:
+        match await _find_own_forward(qq, group_id, self_id, started, nodes):
+            case (message_id, forward_id):
+                LOGGER.info(
+                    "forward to {} was not confirmed ({}) but is in the history as {}", target, outcome, message_id
+                )
+                _record_forward(group_id, self_id, nickname, message_id, forward_id, title, nodes, meta_text)
+                return message_id
+            case "unknown":
+                LOGGER.warning(
+                    "forward to {} was not confirmed ({}) and the history can't tell; counting it as sent",
+                    target,
+                    outcome,
+                )
+                return None
+            case "absent" if any(map(_has_picture, nodes)):
+                # Its pictures may still be uploading (QQ has no overall limit on that): a text copy now could be
+                # followed by the forward.
+                LOGGER.warning(
+                    "forward to {} with pictures was not confirmed ({}) and isn't in the history yet; "
+                    "counting it as sent",
+                    target,
+                    outcome,
+                )
+                return None
+            case "absent":
+                LOGGER.warning(
+                    "forward to {} was not confirmed ({}) and isn't in the history, sending the answer as text",
+                    target,
+                    outcome,
+                )
     return await send_text(
         qq,
         group_id=group_id,

@@ -1,6 +1,7 @@
 """Sending the reply forward when QQ doesn't confirm it in time or rejects it."""
 
 import time
+from collections.abc import Callable
 from typing import Any
 
 import nonebot
@@ -31,7 +32,7 @@ REPLY = BotReply(
 
 def _qq(
     *,
-    forward: Exception | Sent | None = None,
+    forward: Exception | Sent | Callable[..., Exception | Sent] | None = None,
     history: list[Message] | Exception,
     posted: dict[str, str | Exception] | None = None,
     text_errors: list[Exception] | None = None,
@@ -88,8 +89,9 @@ def _forward(forward_id: str, message_id: int) -> Message:
 
 
 @pytest.fixture(autouse=True)
-def _no_check_delays(monkeypatch: pytest.MonkeyPatch) -> None:
+def _no_waits(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(forward, "FORWARD_CHECK_DELAYS_S", (0.0, 0.0))
+    monkeypatch.setattr(forward, "RETRY_PAUSE_S", 0.0)
 
 
 async def _send(qq: FakeQQ, reply: BotReply = REPLY, cfg: InteractionSettings | None = None) -> int | None:
@@ -238,12 +240,75 @@ async def test_forward_missing_from_history_falls_back_to_text_once(recorded: li
     assert [m.qq_message_id for m in recorded] == [TEXT_ID]
 
 
-async def test_rejected_forward_falls_back_to_one_text_within_the_length_limit(recorded: list[IncomingMessage]):
-    qq = _qq(forward=QQError("send group message rejected: result=120 err=禁言中"), history=[])
+REJECTED = QQError("send group message rejected: result=120 err=禁言中")
+
+
+async def test_a_forward_rejected_every_time_falls_back_to_one_text_within_the_length_limit(
+    recorded: list[IncomingMessage],
+):
+    qq = _qq(forward=REJECTED, history=[])
     long = REPLY.model_copy(update={"sections": [Section(content="长" * 150), Section(content="文" * 150)]})
     assert await _send(qq, long, InteractionSettings(node_max_chars=200)) == TEXT_ID
-    assert len(_forwards(qq)) == 1
+    assert len(_forwards(qq)) == 2  # tried again once; it has no pictures to leave out
     [message] = _texts(qq)
     text = message[0]["data"]["text"]
     assert len(text) <= 200
     assert text.endswith("（后文过长，已省略）")
+
+
+def _in_turn(*answers: Exception | Sent) -> Callable[..., Exception | Sent]:
+    left = list(answers)
+    return lambda **_: left.pop(0)
+
+
+UPLOAD_FAILED = QQError("highway upload error_code=101 (cmdId=1004 chunk=127220/127220 offset=0 segRetCode=0)")
+
+
+async def _send_with_picture(qq: FakeQQ) -> int | None:
+    return await forward.send_forward(
+        qq,
+        group_id=GROUP,
+        user_id=20001,
+        reply=REPLY.model_copy(
+            update={"sections": [Section(content="代码在图里", images=["img#1"]), Section(content="讲解")]}
+        ),
+        meta_text=None,
+        cfg=InteractionSettings(),
+        self_id=SELF,
+        nickname="Yggdrasil",
+        images={"img#1": (b"\x89PNG", "")},
+    )
+
+
+def _node_texts(nodes: list[Any]) -> list[str]:
+    return ["[图]" if s["type"] == "image" else s["data"]["text"] for n in nodes for s in n.segments]
+
+
+async def test_a_rejected_forward_is_sent_again_before_any_text_copy(recorded: list[IncomingMessage]):
+    # 2026-12-05: a picture's upload failed, the answer went out as one long text without it, and the same picture
+    # went through a minute later.
+    qq = _qq(forward=_in_turn(UPLOAD_FAILED, Sent(FORWARD_ID, "res")), history=[])
+    assert await _send_with_picture(qq) == FORWARD_ID
+    first, second = _forwards(qq)
+    assert (
+        _node_texts(second)
+        == _node_texts(first)
+        == ["代码在图里", "[图]", "讲解", "来源\n- gist\n  https://example.com/gist"]
+    )
+    assert _texts(qq) == []
+
+
+async def test_a_forward_rejected_twice_goes_out_without_its_pictures(recorded: list[IncomingMessage]):
+    qq = _qq(forward=_in_turn(UPLOAD_FAILED, UPLOAD_FAILED, Sent(FORWARD_ID, "res")), history=[])
+    assert await _send_with_picture(qq) == FORWARD_ID
+    assert _node_texts(_forwards(qq)[2])[:3] == ["代码在图里", forward.NO_PICTURES, "讲解"]
+    assert _texts(qq) == []
+    [record] = recorded  # what a later "reply to the bot's forward" reads says the picture is missing
+    assert forward.NO_PICTURES in str(record.segments[0]["data"]["nodes"])
+
+
+async def test_a_forward_rejected_with_and_without_pictures_falls_back_to_text(recorded: list[IncomingMessage]):
+    qq = _qq(forward=UPLOAD_FAILED, history=[])
+    assert await _send_with_picture(qq) == TEXT_ID
+    assert len(_forwards(qq)) == 3
+    assert len(_texts(qq)) == 1
