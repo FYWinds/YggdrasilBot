@@ -15,6 +15,7 @@ from nonebot.adapters import Bot, Event
 
 from yggdrasil.qq.model import (
     Announcement,
+    Endpoint,
     Essence,
     ForwardNode,
     Group,
@@ -58,6 +59,9 @@ class QQ(ABC):
     # --- identity / info --------------------------------------------------------------------------------------
     @abstractmethod
     async def login(self) -> Login: ...
+
+    @abstractmethod
+    async def endpoint(self) -> Endpoint: ...
 
     @abstractmethod
     async def group(self, group_id: int) -> Group: ...

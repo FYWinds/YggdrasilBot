@@ -169,7 +169,7 @@ sequenceDiagram
 | Workspaces | `open_workspace`, `sh`, `py`, `sandbox_put`, `reset_workspace` |
 | Background jobs | `background`, `delegate`, `jobs`, `cancel_job` |
 | Actions (granted per run) | `recall_message`, ... |
-| QQ group (skill `qq`, loaded on demand where `tools.skills` has it) | `member_info`, `group_info` (name, size, announcements, essence messages), `get_avatar`, `group_files`, `upload_file` (workspace file to the group files), `nudge` (pokes the requester) |
+| QQ group (skill `qq`, loaded on demand where `tools.skills` has it) | `member_info`, `group_info` (name, size, announcements, essence messages), `get_avatar`, `group_files`, `upload_file` (workspace file to the group files), `nudge` (pokes the requester), `bot_status` (the bot itself: version, pod, uptime, QQ connection, models, the group's last 24 hours, database and Redis) |
 | Memory (skill `memory`, same) | `list_topics`, `edit_topic`, `set_topic_status` (end, archive, restore), `save_term`, `delete_term`, `list_facts`, `save_fact`, `set_fact_status`, `edit_profile`, `clear_profile`, `set_recording`. A member changes only their own profile; topics, the glossary and other profiles take a superuser |
 
 </details>

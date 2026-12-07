@@ -28,7 +28,7 @@ from yggdrasil.settings import Settings, ToolSettings
 from yggdrasil.triggers.index import Resolved
 
 GROUP, SELF, ALICE = fresh_group(), 10000, 20001
-QQ_TOOLS = {"member_info", "group_info", "get_avatar", "group_files", "upload_file", "nudge"}
+QQ_TOOLS = {"member_info", "group_info", "get_avatar", "group_files", "upload_file", "nudge", "bot_status"}
 SKILLED = Settings.model_validate({"tools": {"skills": ["qq"]}})
 LOAD = [ToolCallPart("load_capability", {"id": "qq"})]
 DONE = [ToolCallPart("final_result", {"mode": "done"})]

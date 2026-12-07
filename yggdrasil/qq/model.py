@@ -77,6 +77,15 @@ class Login:
 
 
 @dataclass(frozen=True, slots=True)
+class Endpoint:
+    """The protocol side the account runs on (Yogurt, SnowLuma)."""
+
+    name: str
+    version: str
+    qq_version: str = ""  # the QQ client it logs in as ("linux 3.2.19-39038"), when it says
+
+
+@dataclass(frozen=True, slots=True)
 class Group:
     group_id: int
     name: str

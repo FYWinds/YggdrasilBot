@@ -9,6 +9,7 @@ from nonebot.adapters import Bot, Event
 from yggdrasil.qq.client import QQ
 from yggdrasil.qq.model import (
     Announcement,
+    Endpoint,
     Essence,
     ForwardNode,
     Group,
@@ -78,6 +79,9 @@ class FakeQQ(QQ):
 
     async def login(self) -> Login:
         return await self._answer("login")
+
+    async def endpoint(self) -> Endpoint:
+        return await self._answer("endpoint")
 
     async def group(self, group_id: int) -> Group:
         return await self._answer("group", group_id=group_id)

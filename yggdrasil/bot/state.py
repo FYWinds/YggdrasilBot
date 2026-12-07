@@ -13,6 +13,7 @@ class Identity:
     nickname: str
 
 
+started = time.time()  # when this process loaded the bot's state: its start, within seconds
 _identities: dict[str, Identity] = {}
 connected: dict[str, float] = {}
 last_heartbeat: dict[str, float] = {}

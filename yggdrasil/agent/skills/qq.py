@@ -1,5 +1,6 @@
-"""The ``qq`` skill: the group as QQ itself sees it (members, avatars, announcements, essence messages, group files)
-and the QQ actions anyone may ask for (upload a workspace file to the group files, poke the requester)."""
+"""The ``qq`` skill: the group as QQ itself sees it (members, avatars, announcements, essence messages, group files),
+the QQ actions anyone may ask for (upload a workspace file to the group files, poke the requester) and the bot's own
+status (``agent.tools.status``)."""
 
 import time
 from collections.abc import Awaitable, Callable
@@ -11,6 +12,7 @@ from pydantic_ai.capabilities import Capability
 
 from yggdrasil.agent.deps import Deps
 from yggdrasil.agent.tools.base import ToolResult, chat_tool, people_for
+from yggdrasil.agent.tools.status import bot_status
 from yggdrasil.ingest.normalize import normalize
 from yggdrasil.people import clean_name
 from yggdrasil.qq.model import QQError
@@ -21,14 +23,16 @@ from yggdrasil.tools.errors import ToolError
 ID = "qq"
 DESCRIPTION = (
     "QQ 群本身的信息和操作：群成员资料（群名片、头衔、等级、入群和最后发言时间、禁言）、群或群友的头像、群名和人数、"
-    "群公告、精华消息、群文件（列出、读取，把工作区里的文件上传到群文件）、戳一戳。问到或要做这些事时先加载它。"
+    "群公告、精华消息、群文件（列出、读取，把工作区里的文件上传到群文件）、戳一戳；还有你自己的运行状态（版本、运行了多久、"
+    "QQ 是否在线、用的模型、本群近 24 小时的用量）。问到或要做这些事时先加载它。"
 )
 INSTRUCTIONS = """\
 QQ 群工具直接问 QQ，结果是实时的；user_id 是 QQ 号（「名字(QQ号)」括号里的数字）。
 - get_avatar 给出图片句柄 img#N：要看图用 view_image，要发给群友就放进回答某一节的 images。
 - group_files 列出的 file#N 用 read_file 读（图片用 view_image）；文件夹用它的 id 再列。
 - upload_file 只上传工作区里已有的文件：传路径，不要传内容；要上传的东西先在工作区里生成。
-- nudge 只能戳请求者本人，一次请求最多一次。只上传了文件或戳了一下、没有别的要说时选 mode=done。"""
+- nudge 只能戳请求者本人，一次请求最多一次。只上传了文件或戳了一下、没有别的要说时选 mode=done。
+- bot_status 是你自己的运行状态，不是群的：问你在不在线、什么版本、用的什么模型、忙不忙时用它，照结果答，不要凭印象。"""
 
 USER_AVATAR = "https://q1.qlogo.cn/g?b=qq&nk={user_id}&s=640"
 GROUP_AVATAR = "https://p.qlogo.cn/gh/{group_id}/{group_id}/640/"
@@ -205,7 +209,7 @@ def _tool(fn: Callable[..., Awaitable[ToolResult]]) -> Tool[Deps]:
 
 def capability() -> Capability[Deps]:
     """The ``qq`` skill for one run."""
-    fns = (member_info, group_info, get_avatar, group_files, upload_file, nudge)
+    fns = (member_info, group_info, get_avatar, group_files, upload_file, nudge, bot_status)
     return Capability[Deps](
         id=ID,
         description=DESCRIPTION,

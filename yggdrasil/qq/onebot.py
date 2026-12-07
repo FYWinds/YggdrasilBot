@@ -35,6 +35,7 @@ from yggdrasil.qq.client import QQ
 from yggdrasil.qq.model import (
     Announcement,
     Dropped,
+    Endpoint,
     Essence,
     ForwardNode,
     Group,
@@ -451,6 +452,10 @@ class OneBotQQ(QQ):
     async def login(self) -> Login:
         info = _obj(await self._call("get_login_info"))
         return Login(_int(info.get("user_id")), str(info.get("nickname") or ""))
+
+    async def endpoint(self) -> Endpoint:
+        info = _obj(await self._call("get_version_info"))
+        return Endpoint(str(info.get("app_name") or ""), str(info.get("app_version") or ""))
 
     async def group(self, group_id: int) -> Group:
         # no_cache: a group the bot just joined isn't in SnowLuma's cache yet.

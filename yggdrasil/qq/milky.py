@@ -39,6 +39,7 @@ from yggdrasil.qq.client import QQ
 from yggdrasil.qq.model import (
     Announcement,
     Dropped,
+    Endpoint,
     Essence,
     ForwardNode,
     Group,
@@ -388,6 +389,12 @@ class MilkyQQ(QQ):
     async def login(self) -> Login:
         data = await self._dict("get_login_info", {})
         return Login(int(data.get("uin") or 0), str(data.get("nickname") or ""))
+
+    @override
+    async def endpoint(self) -> Endpoint:
+        data = await self._dict("get_impl_info", {})
+        client = f"{data.get('qq_protocol_type') or ''} {data.get('qq_protocol_version') or ''}".strip()
+        return Endpoint(str(data.get("impl_name") or ""), str(data.get("impl_version") or ""), client)
 
     @override
     async def group(self, group_id: int) -> Group:
