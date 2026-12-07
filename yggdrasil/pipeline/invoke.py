@@ -21,6 +21,7 @@ from yggdrasil.agent.context import build_context, build_followup_context
 from yggdrasil.agent.deps import Deps, Handles
 from yggdrasil.agent.media import keep_context_images
 from yggdrasil.agent.permissions import Role, may_recall, speaker_role
+from yggdrasil.agent.repair import ReplyRepair
 from yggdrasil.agent.schema import BotReply, reply_format
 from yggdrasil.agent.skills import draw, skill_names, skills_for
 from yggdrasil.agent.tools import ALL_TOOLS, action_tools, suite_enabled, tool_names, tools_for
@@ -403,7 +404,7 @@ class Invocator:
             instructions=[instructions, reply_format()] if prompted else instructions,
             tools=tools,
             # The recorder sees every call, the budget's skipped ones too; the skipped ones reach no other wrapper.
-            capabilities=[self.recorder, self._budget(), *capabilities],
+            capabilities=[self.recorder, self._budget(), ReplyRepair(), *capabilities],
             name=self.handler,
             retries=2,
         )

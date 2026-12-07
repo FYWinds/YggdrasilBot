@@ -16,7 +16,7 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 from sqlalchemy import select, tuple_
 
 from yggdrasil.admin.common import not_found
-from yggdrasil.agent.schema import BotReply, OpsReply
+from yggdrasil.agent.schema import BotReply, OpsReply, reply_json
 from yggdrasil.db.models import Sticker, StickerBlob, Transcript
 from yggdrasil.db.session import get_session
 from yggdrasil.qq import faces
@@ -142,12 +142,15 @@ def _mark_output(items: list[Entry]) -> None:
     raw = "".join(p.text or "" for p in texts).strip()
     if raw.startswith("```"):  # prompted output may fence the JSON
         raw = raw.strip("`").removeprefix("json").strip()
+    body = reply_json(raw)
     try:
-        value = json.loads(raw)
+        value = json.loads(body)
         _REPLY.validate_python(value)
     except (ValueError, ValidationError):
         return
     parts: list[Part] = [p for p in last.parts if not isinstance(p, TextPart)]
+    if before := raw[: len(raw) - len(body)].strip():  # what the run dropped (agent.repair) stays in sight
+        parts.append(TextPart(text=before, chars=len(before)))
     parts.append(OutputPart(value=value, chars=sum(p.chars for p in texts)))
     last.parts = parts
 

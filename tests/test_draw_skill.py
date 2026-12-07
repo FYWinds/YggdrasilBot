@@ -3,6 +3,7 @@ that answers in text is told the reply's shape by us (``agent.schema.reply_forma
 
 from typing import Any
 
+import pytest
 from pydantic_ai import Agent
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
@@ -118,3 +119,31 @@ async def test_a_model_that_answers_in_text_is_told_the_shape_and_its_json_becom
     assert told[0].startswith("规则")
     assert reply_format() in told[0]
     assert '"properties"' not in told[0]  # pydantic-ai's JSON schema is not sent as well
+
+
+FOUR = '{"mode": "plain", "sections": [{"content": "四"}]}'
+
+
+@pytest.mark.parametrize(
+    ("turns", "requests"),
+    [
+        (["\ufffd" + FOUR], 1),  # a stray character before the JSON
+        (["The question is simple.\n" + FOUR], 1),
+        ([f"```json\n{FOUR}\n```"], 1),  # fenced: pydantic-ai's own business, must keep working
+        (["这题不用 JSON 也能答：四。", FOUR], 2),  # no JSON object at all still goes back for a rewrite
+    ],
+)
+async def test_what_a_model_writes_before_its_json_answer_is_dropped(turns: list[str], requests: int) -> None:
+    left = list(turns)
+
+    def respond(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+        return ModelResponse(parts=[TextPart(left.pop(0))])
+
+    resolved = ResolvedModel("chat", FunctionModel(respond), {}, UsageLimits(), "test", prompted=True)
+    m = incoming("2+2", group_id=GROUP, user_id=ALICE, self_id=SELF, to_me=True)
+    inv = invoke.Invocator(FakeQQ(self_id=SELF), m, CHAT, "chat", "", Settings(), GROUP)
+    agent = inv._agent(resolved, tools=[], capabilities=[], instructions="规则")  # pyright: ignore[reportPrivateUsage]
+    result = await agent.run("2+2", deps=run_ctx().deps)
+
+    assert result.output == BotReply(mode="plain", sections=[Section(content="四")])
+    assert result.usage.requests == requests

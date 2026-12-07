@@ -17,6 +17,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from sqlalchemy import delete
 
 from tests.support.groups import fresh_group
+from yggdrasil.agent.repair import ReplyRepair
 from yggdrasil.agent.schema import BotReply
 from yggdrasil.db.models import Invocation, Message, ModerationResult, TranscriptBlob, UserAlias
 from yggdrasil.db.session import get_session
@@ -156,6 +157,27 @@ async def test_an_answer_written_as_text_reads_as_the_answer(client: httpx.Async
     answer = [e for e in body["entries"] if e["kind"] == "assistant"][-1]
     assert [p["type"] for p in answer["parts"]] == ["output"]
     assert answer["parts"][0]["value"] == reply
+
+
+async def test_text_before_a_text_answer_stays_in_sight_next_to_the_answer(
+    client: httpx.AsyncClient, seeded: Seeded
+) -> None:
+    reply = {"mode": "plain", "sections": [{"content": "是一只鹈鹕。"}]}
+    recorder = TranscriptRecorder()
+    agent = Agent(
+        FunctionModel(lambda _m, _i: ModelResponse(parts=[TextPart("\ufffdok " + json.dumps(reply))])),
+        output_type=PromptedOutput(BotReply),
+        deps_type=TraceNotes,
+        capabilities=[recorder, ReplyRepair()],
+    )
+    await agent.run("那张图是什么", deps=TraceNotes())
+    await store.save_invocation(seeded.invocation, recorder, TraceNotes(), GROUP)
+
+    body = (await client.get(f"/api/invocations/{seeded.invocation}/transcript")).json()
+    answer = [e for e in body["entries"] if e["kind"] == "assistant"][-1]
+    assert [p["type"] for p in answer["parts"]] == ["text", "output"]
+    assert answer["parts"][0]["text"] == "\ufffdok"
+    assert answer["parts"][1]["value"] == reply
 
 
 async def test_an_older_invocation_falls_back_to_its_request(client: httpx.AsyncClient, seeded: Seeded) -> None:

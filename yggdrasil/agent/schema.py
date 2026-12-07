@@ -55,6 +55,14 @@ class BotReply(BaseModel):
         return None
 
 
+def reply_json(text: str) -> str:
+    """A text answer from its first ``{`` on: what a model wrote before the JSON object is not part of the answer.
+    ``claude-opus-5-5`` often starts with a stray character or a few unrelated words (2026-12). Fenced JSON is left
+    alone: pydantic-ai takes it out of the fences itself."""
+    at = text.find("{")
+    return text if at <= 0 or "```" in text else text[at:]
+
+
 def reply_format() -> str:
     """What a model that answers in text is told to write as its ``BotReply``: the JSON shape on one line, then the
     notes of the fields. It stands in for pydantic-ai's prompted-output text, the JSON schema with its Chinese
