@@ -5,7 +5,10 @@ from pydantic import BaseModel, Field
 
 class Section(BaseModel):
     # No title: the forward card preview shows the first lines of each node, so a heading wastes it.
-    content: str = Field(description="正文，纯文本，不要 markdown，不要加小标题；按意思分段，段落之间空一行")
+    content: str = Field(
+        description="正文，纯文本，不要 markdown，不要加小标题；按意思分段，段落之间空一行。不要写消息编号（#123456）和"
+        "句柄（img#1 这类）：群友看不到它们，提到某条消息、某张图就说是谁什么时候发的什么"
+    )
     images: list[str] = Field(
         default_factory=list,
         description="这一节要发的图片句柄（img#N），按顺序，图紧跟在这一节正文后面：写在讲到它的那一节。render_*、"
@@ -14,7 +17,10 @@ class Section(BaseModel):
 
 
 class SourceRef(BaseModel):
-    label: str = Field(description="来源名称，如网页标题、文件名、#消息id")
+    label: str = Field(
+        description="来源名称，如网页标题、文件名；群里的消息、图片、转发写成“谁、什么时候发的什么”"
+        "（如“小明 12-06 发的截图”），不要写消息编号和句柄"
+    )
     url: str | None = Field(default=None, description="来源的网址，没有就不写")
 
 

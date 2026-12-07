@@ -8447,7 +8447,7 @@
           "content": {
             "type": "string",
             "title": "Content",
-            "description": "正文，纯文本，不要 markdown，不要加小标题；按意思分段，段落之间空一行"
+            "description": "正文，纯文本，不要 markdown，不要加小标题；按意思分段，段落之间空一行。不要写消息编号（#123456）和句柄（img#1 这类）：群友看不到它们，提到某条消息、某张图就说是谁什么时候发的什么"
           },
           "images": {
             "items": {
@@ -8513,7 +8513,7 @@
           "label": {
             "type": "string",
             "title": "Label",
-            "description": "来源名称，如网页标题、文件名、#消息id"
+            "description": "来源名称，如网页标题、文件名；群里的消息、图片、转发写成“谁、什么时候发的什么”（如“小明 12-06 发的截图”），不要写消息编号和句柄"
           },
           "url": {
             "anyOf": [
