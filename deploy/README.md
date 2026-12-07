@@ -168,7 +168,7 @@ Edit these before the first apply:
 | `kustomization.yaml` | image names and tags; the QQ endpoint (`yogurt.yaml` or `snowluma.yaml`, not both); enable `guard.yaml`, `searxng.yaml` or the `sandbox` component if wanted |
 | `config.yaml` | `YGG_SUPERUSERS` (your QQ number), `YGG_ADMIN_EMAILS` (your SSO email), `TZ`, optional telemetry |
 | `ingress.yaml` | the dashboard host and your SSO proxy's forward-auth address; TLS |
-| `yogurt.yaml` | `QQ_ACCOUNT` and `QQ_PROTOCOL_VERSION` (a fixed Linux QQ build such as `46494` that your signing API serves; `fetched` is rejected by current Yogurt builds) in the `config` init container; pin the image tag |
+| `yogurt.yaml` | `QQ_ACCOUNT`, `QQ_PROTOCOL_VERSION` (a fixed Linux QQ build such as `46494` that your signing API serves; `fetched` is rejected by current Yogurt builds), `DEVICE_NAME` and `DEVICE_GUID` (the device QQ sees: your own random GUID, kept for good) in the `config` init container; pin the image tag |
 | `snowluma.yaml` | `QQ_ACCOUNT`, and a device identity you keep forever: `MACHINE_ID` (`openssl rand -hex 16`), the MAC address in `net-identity`, `HOST_NAME` |
 | `postgres.yaml` | storage size and class; backups ([§7.4](#74-backups)) |
 | `networkpolicy.yaml` | the ingress controller's namespace and labels if it is not k3s' Traefik |

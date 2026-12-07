@@ -1,14 +1,15 @@
 # Yogurt (https://acidify.ntqqrev.org/docs/yogurt/start): a QQ protocol implementation serving the Milky API, the
-# bot's main QQ connection. Unlike SnowLuma it runs no QQ client: one native binary, no privileges, no device
-# identity to pin. It needs a signing API (Yogurt ships none; bring your own) and listens on :3000; the bot dials
-# out to it, so nothing here points at the bot.
+# bot's main QQ connection. Unlike SnowLuma it runs no QQ client: one native binary, no privileges. The device QQ
+# sees is two values in its session store (DEVICE_NAME, DEVICE_GUID below). It needs a signing API (Yogurt ships
+# none; bring your own) and listens on :3000; the bot dials out to it, so nothing here points at the bot.
 #
 # Use this instead of snowluma.yaml, not next to it: one QQ account can't be logged in on both (kustomization.yaml).
 #
 # After the first apply:
 #   1. Log in by QR code: Yogurt prints it to its log and writes qrcode.png to its data directory
 #      (`kubectl -n yggdrasil logs -f yogurt-0`, or `kubectl -n yggdrasil cp yogurt-0:/app/data/qrcode.png qrcode.png`).
-#      The session is kept in session-store.json on the volume, so restarts log in by themselves.
+#      The session is kept in session-store.json on the volume, so restarts log in by themselves. Mark the device
+#      as trusted in the phone's device list: QQ may log a newly seen device out again within hours.
 #   2. In the dashboard, 设置 → QQ 连接: address http://yogurt:3000, access token = MILKY_ACCESS_TOKEN below.
 #      The bot connects at once; the card shows the account it reached or why it can't.
 apiVersion: v1
@@ -65,7 +66,7 @@ spec:
           image: busybox:1.37
           command:
             - sh
-            - -ec
+            - -euc
             - |
               cat > /data/config.json <<EOF
               {
@@ -76,6 +77,7 @@ spec:
                   "os": "Linux",
                   "version": "$QQ_PROTOCOL_VERSION",
                   "signApiUrl": "$SIGN_API_URL",
+                  "signApiHttpProxy": "",
                   "pcLagrangeSignToken": "$SIGN_TOKEN",
                   "androidUseLegacySign": false,
                   "autoRenewSession": true
@@ -92,6 +94,23 @@ spec:
                 "debug": {"enableFaceDetailsApi": false}
               }
               EOF
+              # The device QQ sees is the session store's guid and deviceName, both fixed when the store is created
+              # (Yogurt's own default: a random guid named "Lagrange-<6 hex>"). Seed an empty store with ours before
+              # the first login; Yogurt keeps a store whose uin is 0 or the configured one. A lost volume then logs
+              # in again as the same device.
+              if [ ! -s /data/session-store.json ]; then
+                guid=""
+                hex="$DEVICE_GUID"
+                while [ -n "$hex" ]; do
+                  b=$((0x${hex%"${hex#??}"}))
+                  [ "$b" -gt 127 ] && b=$((b - 256))
+                  guid="$guid${guid:+,}$b"
+                  hex="${hex#??}"
+                done
+                cat > /data/session-store.json <<EOF
+              {"uin":0,"uid":"","a2":[],"d2":[],"d2Key":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"tgtgt":[],"encryptedA1":[],"noPicSig":[],"qrSig":[],"guid":[$guid],"deviceName":"$DEVICE_NAME"}
+              EOF
+              fi
           env:
             # The bot's QQ number.
             - name: QQ_ACCOUNT
@@ -100,6 +119,13 @@ spec:
             # 0.1.0-dev.257; a fixed version works.
             - name: QQ_PROTOCOL_VERSION
               value: "46494"
+            # The name the account's device list shows for this login.
+            - name: DEVICE_NAME
+              value: yggdrasil
+            # 16 random bytes in hex (`openssl rand -hex 16`): use your own, and keep it. Changing it makes QQ see a
+            # new device.
+            - name: DEVICE_GUID
+              value: 00000000000000000000000000000000
           envFrom:
             - secretRef:
                 name: yogurt-secrets
@@ -117,9 +143,9 @@ spec:
               mountPath: /data
       containers:
         - name: yogurt
-          # Community image (github.com/shoucandanghehe/yogurt-docker) of the release binaries; pin a version
-          # tag or digest you have tested.
-          image: ghcr.io/shoucandanghehe/yogurt-docker:latest
+          # Community image (github.com/shoucandanghehe/yogurt-docker) of the release binaries; its tags can lag
+          # upstream. Pin a version you have tested (2026-12: upstream v0.1.0-dev.269 works with this bot).
+          image: ghcr.io/shoucandanghehe/yogurt-docker:v0.1.0-dev.267
           imagePullPolicy: IfNotPresent
           env:
             - name: TZ
