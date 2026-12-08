@@ -6,6 +6,7 @@ latter). Embeddings, rerank and model listing always use OpenAI-compatible route
 """
 
 import base64
+import json
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -50,7 +51,7 @@ TASKS = (
     # Image generation (yggdrasil.tools.image), a direct POST {base}/images in OpenRouter's shape.
     "image",
     # Picks a sticker to drop into the chat (yggdrasil.stickers.drop): a decision model such as Jev on OpenRouter's
-    # Decisions API, not a chat model.
+    # Decisions API or Gemini Decision on Google's, not a chat model.
     "sticker_pick",
 )
 CHAT_TASKS = tuple(t for t in TASKS if t not in ("agent", "moderation", "embedding", "rerank", "image", "sticker_pick"))
@@ -418,19 +419,45 @@ class Decisions:
     cost: float | None  # USD, when the provider reports it
 
 
+_GOOGLE_HOST = "generativelanguage.googleapis.com"
+
+
+def _google_question(question: dict[str, Any]) -> dict[str, Any]:
+    """A question in OpenRouter's shape as Google takes it: a yes/no question's criteria are named
+    ``true_description`` / ``false_description`` there."""
+    criteria = question.get("criteria")
+    if question.get("type") != "noul" or not isinstance(criteria, dict):
+        return question
+    return {**question, "criteria": {f"{answer}_description": text for answer, text in criteria.items()}}
+
+
 async def decide(
     task: str, state: Any, questions: dict[str, dict[str, Any]], *, client: httpx.AsyncClient | None = None
 ) -> Decisions:
-    """OpenRouter's Decisions API (``POST {origin}/api/alpha/decisions``: typed questions about ``state``, answered
-    with probabilities) for ``task``'s route. The route's ``params`` go into the request body as-is."""
+    """A Decisions API (typed questions about ``state``, answered with probabilities) for ``task``'s route.
+
+    OpenRouter's (``POST {origin}/api/alpha/decisions``), or Google's own (``POST …/v1beta/decisions``) when the
+    provider's base URL is on ``generativelanguage.googleapis.com``, its OpenAI-compatible ``…/v1beta/openai``
+    included. ``questions`` are in OpenRouter's shape either way. Google takes text for ``state``, so anything else
+    goes as JSON. The route's ``params`` go into the request body as-is.
+    """
     snap = snapshot()
     r = route(task, snap)
     p = _provider(snap, r.provider_id, task)
-    body: dict[str, Any] = {**r.params, "model": r.model, "state": state, "questions": questions}
     headers = {"User-Agent": APP_CONFIG.llm_user_agent, **p.headers}
-    if p.api_key:
-        headers["Authorization"] = f"Bearer {p.api_key}"
-    url = p.base_url.removesuffix("/").removesuffix("/v1") + "/alpha/decisions"
+    base = p.base_url.removesuffix("/")
+    body: dict[str, Any] = {**r.params, "model": r.model}
+    if httpx.URL(base).host == _GOOGLE_HOST:
+        url = base.removesuffix("/openai") + "/decisions"
+        body["input"] = state if isinstance(state, str) else json.dumps(state, ensure_ascii=False)
+        body["questions"] = {key: _google_question(q) for key, q in questions.items()}
+        if p.api_key:
+            headers["x-goog-api-key"] = p.api_key  # a bearer token there has to be an OAuth one
+    else:
+        url = base.removesuffix("/v1") + "/alpha/decisions"
+        body |= {"state": state, "questions": questions}
+        if p.api_key:
+            headers["Authorization"] = f"Bearer {p.api_key}"
     try:
         if client is not None:
             resp = await client.post(url, json=body, headers=headers)
@@ -448,7 +475,7 @@ async def decide(
         message = error.get("message") if isinstance(error, dict) else None
         raise DecisionError(f"{resp.status_code} {message or resp.text[:300] or resp.reason_phrase}")
     usage = data.get("usage") or {}
-    input_tokens = int(usage.get("input_tokens") or 0)
+    input_tokens = int(usage.get("input_tokens") or usage.get("total_input_tokens") or 0)  # the latter is Google's
     record_usage(task, r.model, input_tokens=input_tokens, output_tokens=int(usage.get("output_tokens") or 0))
     cost = usage.get("cost")
     return Decisions(
