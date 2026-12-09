@@ -566,6 +566,68 @@ export type FactOut = {
 };
 
 /**
+ * FeedbackOut
+ */
+export type FeedbackOut = {
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Group Id
+     */
+    group_id: number | null;
+    /**
+     * User Id
+     */
+    user_id: number;
+    /**
+     * Kind
+     */
+    kind: string;
+    /**
+     * Summary
+     */
+    summary: string;
+    /**
+     * Quote
+     */
+    quote: string;
+    /**
+     * Status
+     */
+    status: string;
+    /**
+     * Note
+     */
+    note: string;
+    /**
+     * Handled By
+     */
+    handled_by: string | null;
+    /**
+     * Handled At
+     */
+    handled_at: string | null;
+    /**
+     * Invocation Id
+     *
+     * 记录这条反馈的那次调用
+     */
+    invocation_id: string | null;
+    /**
+     * About Invocation Id
+     *
+     * 群友回复的那条 bot 消息所属的调用（被评价的回答）
+     */
+    about_invocation_id: string | null;
+};
+
+/**
  * ForwardNode
  */
 export type ForwardNode = {
@@ -739,6 +801,20 @@ export type HttpValidationError = {
      * Detail
      */
     detail?: Array<ValidationError>;
+};
+
+/**
+ * HandleIn
+ */
+export type HandleIn = {
+    /**
+     * Status
+     */
+    status: 'open' | 'done';
+    /**
+     * Note
+     */
+    note?: string;
 };
 
 /**
@@ -1513,6 +1589,20 @@ export type PageEventOut = {
      * Items
      */
     items: Array<EventOut>;
+    /**
+     * Total
+     */
+    total: number;
+};
+
+/**
+ * Page[FeedbackOut]
+ */
+export type PageFeedbackOut = {
+    /**
+     * Items
+     */
+    items: Array<FeedbackOut>;
     /**
      * Total
      */
@@ -4744,6 +4834,82 @@ export type DecideReviewResponses = {
 };
 
 export type DecideReviewResponse = DecideReviewResponses[keyof DecideReviewResponses];
+
+export type ListFeedbackData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Status
+         */
+        status?: 'open' | 'done' | null;
+        /**
+         * Kind
+         */
+        kind?: 'bug' | 'answer' | 'wish' | 'praise' | 'other' | null;
+        /**
+         * Group Id
+         */
+        group_id?: number | null;
+        /**
+         * Limit
+         */
+        limit?: number;
+        /**
+         * Offset
+         */
+        offset?: number;
+    };
+    url: '/feedback';
+};
+
+export type ListFeedbackErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ListFeedbackError = ListFeedbackErrors[keyof ListFeedbackErrors];
+
+export type ListFeedbackResponses = {
+    /**
+     * Successful Response
+     */
+    200: PageFeedbackOut;
+};
+
+export type ListFeedbackResponse = ListFeedbackResponses[keyof ListFeedbackResponses];
+
+export type HandleFeedbackData = {
+    body: HandleIn;
+    path: {
+        /**
+         * Feedback Id
+         */
+        feedback_id: number;
+    };
+    query?: never;
+    url: '/feedback/{feedback_id}/handle';
+};
+
+export type HandleFeedbackErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type HandleFeedbackError = HandleFeedbackErrors[keyof HandleFeedbackErrors];
+
+export type HandleFeedbackResponses = {
+    /**
+     * Successful Response
+     */
+    200: FeedbackOut;
+};
+
+export type HandleFeedbackResponse = HandleFeedbackResponses[keyof HandleFeedbackResponses];
 
 export type ListEventsData = {
     body?: never;

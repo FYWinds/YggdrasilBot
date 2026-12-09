@@ -211,7 +211,8 @@ async def test_a_reply_to_a_tldr_answer_goes_on_as_chat(monkeypatch: pytest.Monk
         await sessions.save(tldr.id, was, kept, Handles(), "ab12cd", None)
 
         assert await reply_to(summary, answer, "你现在什么状态") == "ok"
-        base = Pinned(frozenset({"read_url", "recent_chat", "recall_message"}), sessions.SWITCH_MARK)
+        declared = {"read_url", "recent_chat", "recall_message", "record_feedback"}
+        base = Pinned(frozenset(declared), sessions.SWITCH_MARK)
         assert asked == [("tldr", base)]  # the tldr route, told what the tldr run had declared
         messages, info = requests[0]
         offered = {tool.name for tool in info.function_tools}

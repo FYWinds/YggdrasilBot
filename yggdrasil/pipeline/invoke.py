@@ -338,6 +338,7 @@ class Invocator:
             ctx.handles,
             route,
             recall_target=recall_target,
+            answer_message_id=replied_bot_msg,
             self_id=ident.self_id,
             bot_nickname=ident.nickname,
             trigger_message_id=self.trigger_message_id,

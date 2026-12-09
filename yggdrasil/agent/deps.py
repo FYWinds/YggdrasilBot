@@ -89,6 +89,7 @@ class Deps:
     task: str  # route serving this run (chat / tldr); decides whether view_image hands over the raw image
     # QQ id of the replied-to bot message the speaker may recall (None: no recall tool this run)
     recall_target: int | None = None
+    answer_message_id: int | None = None  # QQ id of the bot message this request replies to, whoever may recall it
     self_id: int = 0  # the bot's QQ id; only used to render its own messages/mentions as {bot_name}(你)
     bot_nickname: str = ""  # the bot's QQ nickname, for recording messages tools send themselves
     actions: list[str] = field(default_factory=list)  # side effects done by action tools, for mode=done
