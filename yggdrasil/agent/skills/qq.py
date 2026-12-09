@@ -207,13 +207,13 @@ def _tool(fn: Callable[..., Awaitable[ToolResult]]) -> Tool[Deps]:
     return Tool(fn, takes_ctx=True)
 
 
+def tools() -> list[Tool[Deps]]:
+    fns = (member_info, group_info, get_avatar, group_files, upload_file, nudge, bot_status)
+    return [_tool(fn) for fn in fns]
+
+
 def capability() -> Capability[Deps]:
     """The ``qq`` skill for one run."""
-    fns = (member_info, group_info, get_avatar, group_files, upload_file, nudge, bot_status)
     return Capability[Deps](
-        id=ID,
-        description=DESCRIPTION,
-        instructions=INSTRUCTIONS,
-        tools=[_tool(fn) for fn in fns],
-        defer_loading=True,
+        id=ID, description=DESCRIPTION, instructions=INSTRUCTIONS, tools=tools(), defer_loading=True
     )

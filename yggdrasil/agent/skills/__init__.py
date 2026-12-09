@@ -8,17 +8,32 @@ reports included) get any. A reply that continues an answer rebuilds the skills 
 
 One more bundle is loaded the same way and needs no entry in ``tools.skills``, because ``tools.enabled`` already turns
 its tools on: ``draw``, the ``render_*`` / ``generate_image`` tools of a chat run.
+
+A run that cannot load anything has its skills at hand from the start instead (``at_hand``): a chat request that
+goes on from a tldr answer, whose earlier requests offered no ``load_capability``.
 """
 
 from collections.abc import Callable
+from typing import NamedTuple
 
+from pydantic_ai import Tool
 from pydantic_ai.capabilities import AbstractCapability
 
 from yggdrasil.agent.deps import Deps
 from yggdrasil.agent.skills import draw, memory, qq
 from yggdrasil.settings import Settings
 
-SKILLS: dict[str, Callable[[], AbstractCapability[Deps]]] = {qq.ID: qq.capability, memory.ID: memory.capability}
+
+class Skill(NamedTuple):
+    capability: Callable[[], AbstractCapability[Deps]]
+    tools: Callable[[], list[Tool[Deps]]]
+    instructions: str
+
+
+SKILLS: dict[str, Skill] = {
+    qq.ID: Skill(qq.capability, qq.tools, qq.INSTRUCTIONS),
+    memory.ID: Skill(memory.capability, memory.tools, memory.INSTRUCTIONS),
+}
 
 
 def skill_names(settings: Settings, handler: str, group_id: int | None) -> list[str]:
@@ -30,5 +45,11 @@ def skill_names(settings: Settings, handler: str, group_id: int | None) -> list[
 
 def skills_for(names: list[str], drawing: list[str] | None = None) -> list[AbstractCapability[Deps]]:
     """The named skills, built for one run; ``drawing`` (``draw.skill_tools``) adds the draw skill with those tools."""
-    built = [SKILLS[name]() for name in names]
+    built = [SKILLS[name].capability() for name in names]
     return [*built, draw.capability(drawing)] if drawing else built
+
+
+def at_hand(names: list[str]) -> tuple[list[Tool[Deps]], list[str]]:
+    """The named skills for a run that has them from the start: their tools, and what each tells the model about
+    them, for the caller to say."""
+    return [tool for name in names for tool in SKILLS[name].tools()], [SKILLS[name].instructions for name in names]
