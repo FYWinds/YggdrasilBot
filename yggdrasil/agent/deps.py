@@ -12,9 +12,9 @@ if TYPE_CHECKING:
     from yggdrasil.sandbox import Session
 
 _PREFIX = {"image": "img", "file": "file", "forward": "fwd", "card": "card", "url": "url"}
-# What identifies an attachment, most specific first: a file, the content hash, the protocol's media handle, a
-# forward, a link.
-_IDENTITY_KEYS = ("file_id", "sha1", "ref", "forward_id", "url")
+# What identifies an attachment, most specific first: a file, the content hash, the protocol's media handle, our kept
+# copy of a picture the bot made or sent, a forward, a link.
+_IDENTITY_KEYS = ("file_id", "sha1", "ref", "blob", "forward_id", "url")
 
 
 def _identity(data: dict[str, Any]) -> tuple[str, str] | None:
@@ -108,6 +108,9 @@ class Deps:
     # Bytes of the images this run made (render_*, workspace show()) by the sha256 their img#N handle names as
     # ``blob``; the handle data stays JSON-safe for continuations, which read the bytes back from the blob store.
     made_images: dict[str, bytes] = field(default_factory=dict)
+    # One entry per picture generate_image drew or is drawing this run, for its cap (``tools.images.MAX_DRAWN``).
+    # A list, not a count: calls through the tool bridge run on a copy of these Deps and must count on the same one.
+    drawn: list[str] = field(default_factory=list)
     # Tool results must be text (calls through the tool bridge): view_image and scanned read_file pages are described
     # by the vision model instead of handed over as images.
     text_only: bool = False

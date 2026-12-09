@@ -139,10 +139,11 @@ async def generate_image(
     prompt: str,
     references: list[str] | None = None,
     aspect_ratio: str = "auto",
-    text: str = "",
+    caption: str = "",
 ) -> str:
-    ctx.deps.notes.shown(ctx.tool_call_id, [(MEDIA["drawing"].data, text)])
-    return "图已经发到群里了（花费 $0.040）。没有别的要说就选 mode=done。"
+    ctx.deps.notes.shown(ctx.tool_call_id, [(MEDIA["drawing"].data, caption)])
+    # The picture the request quotes is img#1 in the seeded run.
+    return "已生成 img#2（无标题）。要发就在回复某一节的 images 里写 img#2；不引用就不会发。这次花费 $0.040。"
 
 
 async def lookup_glossary(ctx: RunContext[SeedDeps], term: str) -> str:

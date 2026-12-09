@@ -45,7 +45,7 @@ Linux workspace. All of it is configured live from a web dashboard.
 | X | `read_x` reads a post with its full text, quoted post, poll, community note, conversation and images through FxTwitter, falling back to the official X API. `search_x` asks Grok (xAI Responses API with its `x_search` tool) to search X and summarize the posts with links; when no Grok key is configured or the call fails, it falls back to X News stories and recent posts from the official X API. Both are pay per use; their keys are stored as search providers. |
 | Files | PDF, Office documents, text and code via markitdown and pypdfium2. Scanned PDFs are sent to vision models as page images. |
 | Images | Vision models see the original; otherwise a vision route describes and transcribes it (OCR fallback). Animated GIF/WebP stickers become one sheet of up to 16 frames, sampled where the picture changes (every 0.1–0.3 s), because models only read an animation's first frame. Images from earlier in the chat can be opened by message id, and expired QQ image links are re-signed transparently. |
-| Chat-log forwards | Expanded recursively, nested forwards included. |
+| Chat-log forwards | Expanded recursively, nested forwards included. The bot's own forwards hand their pictures back as handles, so a later request can look at one, draw over it or send it again. |
 | Cards, replies, mentions | Normalized into readable text with stable `名字(QQ号)` labels. |
 
 ### Long-term memory
@@ -79,9 +79,11 @@ gVisor pod, claimed from a warm pool.
 (GitHub-style Markdown with Shiki and KaTeX, every Mermaid diagram type, sanitized inline HTML) via a warm
 Chromium page pool, typically in well under a second.
 
-Images go into a reply by reference: a render, a workspace `show()`, a chat or web picture is an `img#N` handle,
-and each section of the reply lists the handles to place right after it (at most 4 per reply). Unreferenced
-images are never sent, and every embedded picture except rendered pages passes the group's output image moderation.
+Images go into a reply by reference: a render, a drawing (`generate_image`, up to 8 per request), a workspace
+`show()`, a chat or web picture is an `img#N` handle, and each section of the reply lists the handles to place right
+after it (at most 4 per reply). Unreferenced images are never sent. Every embedded picture passes the group's output
+image moderation, except rendered pages; a drawing is moderated when it is made. Workspace code can call the render
+tools and `generate_image` too, and fetch the result to work on it.
 
 ### Safety and operations
 
