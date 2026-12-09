@@ -259,14 +259,20 @@ function SystemEntry({ entry }: { entry: Entry }) {
   );
 }
 
-/** What a model request carried besides its messages: the settings and the tools it offered. The first one of a
- * run lists every tool; a later one only what changed. */
+/** What a model request carried besides its messages: the settings and the tools in the model's sight. The first
+ * one of a run lists them all; a later one only what changed (a skill loaded in between). The names sit in a
+ * wrapping row; one at a time opens to its description and arguments. */
 function RequestEntry({ entry }: { entry: Entry }) {
   const tools = entry.tools ?? [];
   const dropped = entry.dropped ?? [];
   const total = entry.tool_count ?? tools.length;
-  const deferred = tools.filter((t) => t.deferred).length;
   const whole = tools.length === total && dropped.length === 0;
+  const [open, setOpen] = useState<string | null>(null);
+  const shown = tools.find((tool) => tool.name === open);
+  const facts: [string, ReactNode][] = [];
+  if (entry.settings) facts.push(["模型设置", <code className="font-mono text-xs wrap-anywhere">{JSON.stringify(entry.settings)}</code>]);
+  if (entry.output_mode) facts.push(["输出方式", <span className="font-mono text-xs">{entry.output_mode}</span>]);
+  if (dropped.length) facts.push(["不再可见", <span className="font-mono text-xs wrap-anywhere">{dropped.join(" ")}</span>]);
   return (
     <Row
       at={entry.at}
@@ -277,44 +283,35 @@ function RequestEntry({ entry }: { entry: Entry }) {
           </TraceIcon>
           <TraceTitle>请求参数</TraceTitle>
           <TraceDescription>
-            {whole ? `工具 ${total} 个` : `工具 ${total} 个，其中变动 ${tools.length + dropped.length} 个`}
+            {whole ? `模型可见的工具 ${total} 个` : `模型可见的工具 ${total} 个，其中变动 ${tools.length + dropped.length} 个`}
           </TraceDescription>
         </TraceLine>
       }
     >
-      <Facts
-        items={[
-          ...(entry.settings ? [["模型设置", <code className="font-mono text-xs wrap-anywhere">{JSON.stringify(entry.settings)}</code>] as [string, ReactNode]] : []),
-          ...(entry.output_mode ? [["输出方式", <span className="font-mono text-xs">{entry.output_mode}</span>] as [string, ReactNode]] : []),
-          ...(dropped.length ? [["不再提供", <span className="font-mono text-xs wrap-anywhere">{dropped.join(" ")}</span>] as [string, ReactNode]] : []),
-        ]}
-      />
+      {facts.length > 0 && <Facts items={facts} />}
       {tools.length > 0 && (
-        <div className="grid gap-1">
-          <SubHeading>
-            {whole ? "提供给模型的工具" : "新增或有变动的工具"}
-            {deferred > 0 && <span className="ml-2 font-normal text-muted-foreground">{deferred} 个按需加载</span>}
-          </SubHeading>
-          <ul className="grid gap-0.5">
+        <div className="grid min-w-0 gap-2">
+          <SubHeading>{whole ? "模型可见的工具" : "新出现或有变动的工具"}</SubHeading>
+          <div className="flex flex-wrap gap-1">
             {tools.map((tool) => (
-              <li key={tool.name}>
-                <Disclosure
-                  label={
-                    <span className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-foreground">{tool.name}</span>
-                      {tool.deferred && <Badge variant="outline">按需加载</Badge>}
-                      {tool.output && <Badge variant="outline">输出</Badge>}
-                    </span>
-                  }
-                >
-                  <div className="grid gap-2">
-                    {tool.description && <Code value={tool.description} language="markdown" className="max-h-60" />}
-                    <Code title="参数" value={JSON.stringify(tool.parameters ?? {}, null, 2)} language="json" className="max-h-60" />
-                  </div>
-                </Disclosure>
-              </li>
+              <Button
+                key={tool.name}
+                size="sm"
+                variant={tool.name === open ? "secondary" : "outline"}
+                aria-pressed={tool.name === open}
+                className="h-6 px-2 font-mono text-xs font-normal"
+                onClick={() => setOpen(tool.name === open ? null : tool.name)}
+              >
+                {tool.name}
+              </Button>
             ))}
-          </ul>
+          </div>
+          {shown && (
+            <div className="grid min-w-0 gap-2">
+              {shown.description && <Code title={shown.name} value={shown.description} language="markdown" className="max-h-60" />}
+              <Code title="参数" value={JSON.stringify(shown.parameters ?? {}, null, 2)} language="json" className="max-h-60" />
+            </div>
+          )}
         </div>
       )}
     </Row>

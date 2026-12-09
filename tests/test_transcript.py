@@ -9,8 +9,8 @@ from typing import Any
 import httpx
 import pytest
 from PIL import Image
-from pydantic_ai import Agent, BinaryContent, ModelRetry, RunContext, ToolReturn
-from pydantic_ai.capabilities import AbstractCapability
+from pydantic_ai import Agent, BinaryContent, ModelRetry, RunContext, Tool, ToolReturn
+from pydantic_ai.capabilities import AbstractCapability, Capability
 from pydantic_ai.exceptions import ModelAPIError
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.fallback import FallbackModel
@@ -270,6 +270,35 @@ async def test_a_later_request_shows_only_what_changed() -> None:
         (1, [], ["first"]),
     ]
     assert requests[1].settings is None  # as before
+
+
+async def test_a_skills_tools_show_once_the_model_has_loaded_it() -> None:
+    """The record holds what the model saw: a tool of a skill not loaded yet goes out with the request but hidden,
+    so it is no part of it."""
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        if not _returned(messages):
+            return ModelResponse(parts=[ToolCallPart("load_capability", {"id": "birds"}, tool_call_id="c1")])
+        return ModelResponse(parts=[TextPart("好")])
+
+    async def pelican() -> str:
+        """鹈鹕的资料。"""
+        return "一种鸟"
+
+    async def plain() -> str:
+        return "常驻"
+
+    skill = Capability[Any](
+        id="birds", description="鸟类资料", instructions="查鸟用 pelican。", tools=[Tool(pelican)], defer_loading=True
+    )
+    recorder = TranscriptRecorder()
+    await Agent(FunctionModel(respond), tools=[Tool(plain)], capabilities=[recorder, skill]).run("查鸟")
+
+    requests = [e for e in entries(recorder, TraceNotes()) if e.kind == "request"]
+    assert [(e.tool_count, sorted(t.name for t in e.tools or [])) for e in requests] == [
+        (2, ["load_capability", "plain"]),
+        (3, ["pelican"]),
+    ]
 
 
 async def test_an_answer_from_the_fallback_model_says_what_the_first_choice_failed_with() -> None:

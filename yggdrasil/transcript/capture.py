@@ -380,7 +380,9 @@ def _conversation(recorder: TranscriptRecorder, notes: TraceNotes, *, live: bool
 
 
 def _sent(at: float, request_context: Any) -> Sent:
-    """The settings and tool definitions of a request about to go out, as the agent hands them to the model class."""
+    """The settings and the tool definitions in the model's sight of a request about to go out, as the agent hands
+    them to the model class. A tool of a skill that is not loaded yet goes out with the request but stays hidden
+    from the model (``defer_loading``) until history reveals it: it is left out here."""
     params = request_context.model_request_parameters
 
     def spec(tool: Any, *, output: bool) -> ToolSpec:
@@ -388,11 +390,11 @@ def _sent(at: float, request_context: Any) -> Sent:
             name=tool.name,
             description=tool.description or "",
             parameters=tool.parameters_json_schema,
-            deferred=bool(getattr(tool, "defer_loading", False)),
             output=output,
         )
 
-    tools = [spec(t, output=False) for t in params.function_tools] + [spec(t, output=True) for t in params.output_tools]
+    seen = [t for t in params.function_tools if not t.defer_loading or t.name in params.revealed_tool_names]
+    tools = [spec(t, output=False) for t in seen] + [spec(t, output=True) for t in params.output_tools]
     settings = json.loads(json.dumps(dict(request_context.model_settings or {}), default=str))
     return Sent(at, settings, str(params.output_mode), tools)
 
