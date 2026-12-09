@@ -344,6 +344,7 @@ class Invocator:
             trigger_message_id=self.trigger_message_id,
             invocation_id=str(self.invocation_id) if self.invocation_id is not None else None,
             request_text=ctx.request_text or ctx.trigger.text,
+            quoted_text="" if ctx.target is ctx.trigger or ctx.target.is_self else ctx.target.text,
             notes=self.notes,
         )
         if self.notes.full:

@@ -105,6 +105,7 @@ class Deps:
     trigger_message_id: int | None = None
     invocation_id: str | None = None
     request_text: str = ""
+    quoted_text: str = ""  # the message this request replies to, when a member wrote it
     notes: TraceNotes = field(default_factory=TraceNotes)  # what tools showed the model, for the transcript
     # Bytes of the images this run made (render_*, workspace show()) by the sha256 their img#N handle names as
     # ``blob``; the handle data stays JSON-safe for continuations, which read the bytes back from the blob store.

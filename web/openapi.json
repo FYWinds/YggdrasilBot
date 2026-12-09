@@ -2071,8 +2071,10 @@
               "anyOf": [
                 {
                   "enum": [
+                    "unverified",
                     "open",
-                    "done"
+                    "done",
+                    "invalid"
                   ],
                   "type": "string"
                 },
@@ -2176,7 +2178,7 @@
           "feedback"
         ],
         "summary": "Handle Feedback",
-        "description": "Mark a row handled (``done``, with an optional note) or open it again; the note is kept either way.",
+        "description": "Mark a row handled (``done``) or not feedback at all (``invalid``), with an optional note, or open it (again,\nor for the first time when the tool kept it as ``unverified``);\nthe note is kept either way.",
         "operationId": "handle_feedback",
         "parameters": [
           {
@@ -5466,7 +5468,7 @@
           "kind"
         ],
         "title": "Entry",
-        "description": "One turn. Fields beyond ``kind``/``at``/``parts`` apply to some kinds only (noted per field).\n\n``request``: what a model request carried besides its messages and instructions. One stands before the first\nanswer of a run and before every later answer whose request differed; it holds what differed. Tool definitions\nand settings are code and configuration, so they are kept in ``metadata`` mode too."
+        "description": "One turn. Fields beyond ``kind``/``at``/``parts`` apply to some kinds only (noted per field).\n\n``request``: what a model request carried besides its messages and instructions. One stands before the first\nanswer of a run and before every later answer whose request differed; it holds what differed (a skill loaded\nin between shows as the tools it brought). Tool definitions and settings are code and configuration, so they\nare kept in ``metadata`` mode too."
       },
       "EventDecideIn": {
         "properties": {
@@ -6069,7 +6071,8 @@
             "type": "string",
             "enum": [
               "open",
-              "done"
+              "done",
+              "invalid"
             ],
             "title": "Status"
           },
@@ -9701,11 +9704,6 @@
             "title": "Parameters",
             "default": {}
           },
-          "deferred": {
-            "type": "boolean",
-            "title": "Deferred",
-            "default": false
-          },
           "output": {
             "type": "boolean",
             "title": "Output",
@@ -9717,7 +9715,7 @@
           "name"
         ],
         "title": "ToolSpec",
-        "description": "A tool as a model request offered it: what the model read about it."
+        "description": "A tool as a model request showed it to the model: what the model read about it. A tool of a skill not yet\nloaded is sent too, but hidden until then: it is no part of what the model saw."
       },
       "TopicOut": {
         "properties": {

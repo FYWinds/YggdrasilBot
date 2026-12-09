@@ -22,9 +22,17 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { fmtTime } from "@/lib/format";
 
-type Status = "open" | "done";
+type Status = "unverified" | "open" | "done" | "invalid";
+type Closed = "done" | "invalid";
 type Kind = "bug" | "answer" | "wish" | "praise" | "other";
-const STATUS_LABELS: Record<Status, string> = { open: "未处理", done: "已处理" };
+const STATUS_LABELS: Record<Status, string> = { open: "未处理", unverified: "待核实", done: "已处理", invalid: "无效" };
+/** What closing a remark as each status is called, and what its note is for. */
+const CLOSING: Record<Closed, { action: string; hint: string }> = {
+  done: { action: "标记已处理", hint: "备注可以不填：写怎么处理的，或者为什么不处理。" },
+  invalid: { action: "标为无效", hint: "不是对 bot 的反馈（模型误记、测试、玩笑）。备注可以不填。" },
+};
+/** How a row of each status may be closed. A row to check first is either a remark after all, or not one. */
+const CLOSABLE: Record<Status, readonly Closed[]> = { open: ["done", "invalid"], unverified: ["invalid"], done: [], invalid: [] };
 const KIND_LABELS: Record<Kind, string> = { bug: "故障", answer: "回答", wish: "建议", praise: "表扬", other: "其他" };
 const LIMIT = 20;
 
@@ -38,7 +46,7 @@ export function FeedbackPage() {
     ...handleFeedbackMutation(),
     onSuccess: (f) => toast.success(`F${f.id} ${STATUS_LABELS[f.status as Status] ?? f.status}`),
   });
-  const [closing, setClosing] = useState<FeedbackOut | null>(null);
+  const [closing, setClosing] = useState<{ item: FeedbackOut; as: Closed } | null>(null);
   const [note, setNote] = useState("");
   const groupName = useGroupName();
 
@@ -46,7 +54,7 @@ export function FeedbackPage() {
     <div>
       <PageHeader
         title="反馈"
-        description="群友对 bot 本身的意见：模型在对话里听到时用 record_feedback 记下，同时私聊通知超级用户。"
+        description="群友对 bot 本身的意见：模型在对话里听到时用 record_feedback 记下，同时私聊通知超级用户。原话在请求者说过的话里找不到的记为“待核实”，不通知。"
       />
       <FilterBar>
         <GroupSelect
@@ -117,7 +125,7 @@ export function FeedbackPage() {
                     QQ <span className="font-mono">{f.user_id}</span>
                   </>,
                   <time dateTime={f.created_at}>{fmtTime(f.created_at)}</time>,
-                  f.status === "done" && f.handled_at && (
+                  f.status !== "open" && f.handled_at && (
                     <>
                       {f.handled_by ?? "?"} 处理于 <time dateTime={f.handled_at}>{fmtTime(f.handled_at)}</time>
                     </>
@@ -139,25 +147,28 @@ export function FeedbackPage() {
                 </div>
               )}
               <div className="flex gap-2">
-                {f.status === "open" ? (
+                {f.status !== "open" && (
                   <Button
-                    disabled={handle.isPending}
-                    onClick={() => {
-                      setClosing(f);
-                      setNote(f.note);
-                    }}
-                  >
-                    标记已处理
-                  </Button>
-                ) : (
-                  <Button
-                    variant="outline"
+                    variant={f.status === "unverified" ? "default" : "outline"}
                     disabled={handle.isPending}
                     onClick={() => handle.mutate({ path: { feedback_id: f.id }, body: { status: "open", note: f.note } })}
                   >
-                    重新打开
+                    {f.status === "unverified" ? "是反馈，转为未处理" : "重新打开"}
                   </Button>
                 )}
+                {(CLOSABLE[f.status as Status] ?? []).map((as) => (
+                  <Button
+                    key={as}
+                    variant={as === "done" ? "default" : "outline"}
+                    disabled={handle.isPending}
+                    onClick={() => {
+                      setClosing({ item: f, as });
+                      setNote(f.note);
+                    }}
+                  >
+                    {CLOSING[as].action}
+                  </Button>
+                ))}
               </div>
             </CardContent>
           </Card>
@@ -168,13 +179,13 @@ export function FeedbackPage() {
         <FormDialog
           open
           onOpenChange={(o) => !o && setClosing(null)}
-          title={`F${closing.id} 标记已处理`}
-          description="备注可以不填：写怎么处理的，或者为什么不处理。"
-          submitLabel="标记已处理"
+          title={`F${closing.item.id} ${CLOSING[closing.as].action}`}
+          description={CLOSING[closing.as].hint}
+          submitLabel={CLOSING[closing.as].action}
           pending={handle.isPending}
           onSubmit={() =>
             handle.mutate(
-              { path: { feedback_id: closing.id }, body: { status: "done", note } },
+              { path: { feedback_id: closing.item.id }, body: { status: closing.as, note } },
               { onSuccess: () => setClosing(null) },
             )
           }

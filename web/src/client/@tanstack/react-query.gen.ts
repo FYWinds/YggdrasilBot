@@ -1072,7 +1072,9 @@ export const listFeedbackInfiniteOptions = (options?: Options<ListFeedbackData>)
 /**
  * Handle Feedback
  *
- * Mark a row handled (``done``, with an optional note) or open it again; the note is kept either way.
+ * Mark a row handled (``done``) or not feedback at all (``invalid``), with an optional note, or open it (again,
+ * or for the first time when the tool kept it as ``unverified``);
+ * the note is kept either way.
  */
 export const handleFeedbackMutation = (options?: Partial<Options<HandleFeedbackData>>): UseMutationOptions<HandleFeedbackResponse, HandleFeedbackError, Options<HandleFeedbackData>> => {
     const mutationOptions: UseMutationOptions<HandleFeedbackResponse, HandleFeedbackError, Options<HandleFeedbackData>> = {

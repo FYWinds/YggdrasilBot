@@ -118,7 +118,7 @@ class Feedback(Base):
     kind: Mapped[str] = mapped_column(Text)  # bug | answer | wish | praise | other
     summary: Mapped[str] = mapped_column(Text)
     quote: Mapped[str] = mapped_column(Text, default="")
-    status: Mapped[str] = mapped_column(Text, default="open")  # open | done
+    status: Mapped[str] = mapped_column(Text, default="open")  # unverified | open | done | invalid
     note: Mapped[str] = mapped_column(Text, default="")
     handled_by: Mapped[str | None] = mapped_column(Text)
     handled_at: Mapped[datetime | None]

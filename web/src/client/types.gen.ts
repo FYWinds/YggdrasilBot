@@ -398,8 +398,9 @@ export type EmbedSpaceOut = {
  * One turn. Fields beyond ``kind``/``at``/``parts`` apply to some kinds only (noted per field).
  *
  * ``request``: what a model request carried besides its messages and instructions. One stands before the first
- * answer of a run and before every later answer whose request differed; it holds what differed. Tool definitions
- * and settings are code and configuration, so they are kept in ``metadata`` mode too.
+ * answer of a run and before every later answer whose request differed; it holds what differed (a skill loaded
+ * in between shows as the tools it brought). Tool definitions and settings are code and configuration, so they
+ * are kept in ``metadata`` mode too.
  */
 export type Entry = {
     /**
@@ -858,7 +859,7 @@ export type HandleIn = {
     /**
      * Status
      */
-    status: 'open' | 'done';
+    status: 'open' | 'done' | 'invalid';
     /**
      * Note
      */
@@ -3078,7 +3079,8 @@ export type ToolCallPart = {
 /**
  * ToolSpec
  *
- * A tool as a model request offered it: what the model read about it.
+ * A tool as a model request showed it to the model: what the model read about it. A tool of a skill not yet
+ * loaded is sent too, but hidden until then: it is no part of what the model saw.
  */
 export type ToolSpec = {
     /**
@@ -3095,10 +3097,6 @@ export type ToolSpec = {
     parameters?: {
         [key: string]: unknown;
     };
-    /**
-     * Deferred
-     */
-    deferred?: boolean;
     /**
      * Output
      */
@@ -4943,7 +4941,7 @@ export type ListFeedbackData = {
         /**
          * Status
          */
-        status?: 'open' | 'done' | null;
+        status?: 'unverified' | 'open' | 'done' | 'invalid' | null;
         /**
          * Kind
          */

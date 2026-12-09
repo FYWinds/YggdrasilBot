@@ -446,7 +446,9 @@ export const listFeedback = <ThrowOnError extends boolean = false>(options?: Opt
 /**
  * Handle Feedback
  *
- * Mark a row handled (``done``, with an optional note) or open it again; the note is kept either way.
+ * Mark a row handled (``done``) or not feedback at all (``invalid``), with an optional note, or open it (again,
+ * or for the first time when the tool kept it as ``unverified``);
+ * the note is kept either way.
  */
 export const handleFeedback = <ThrowOnError extends boolean = false>(options: Options<HandleFeedbackData, ThrowOnError>): RequestResult<HandleFeedbackResponses, HandleFeedbackErrors, ThrowOnError> => (options.client ?? client).post<HandleFeedbackResponses, HandleFeedbackErrors, ThrowOnError>({
     url: '/feedback/{feedback_id}/handle',

@@ -94,5 +94,15 @@ async def test_a_remark_is_marked_handled_with_a_note_and_can_be_opened_again(
     assert (again.json()["status"], again.json()["note"], again.json()["handled_by"]) == ("open", "已排期", None)
     assert again.json()["handled_at"] is None
 
+    # Not feedback at all (a model's stray call): out of the open list, kept, and found by its own filter.
+    junk = await client.post(f"/api/feedback/{rows.complaint}/handle", json={"status": "invalid", "note": "模型误记"})
+    assert (junk.json()["status"], junk.json()["handled_by"]) == ("invalid", ADMIN)
+    assert (await client.get("/api/feedback", params={"group_id": GROUP, "status": "open"})).json()["total"] == 1
+    only = await client.get("/api/feedback", params={"group_id": GROUP, "status": "invalid"})
+    assert [item["id"] for item in only.json()["items"]] == [rows.complaint]
+
     assert (await client.post("/api/feedback/0/handle", json={"status": "done"})).status_code == 404
-    assert (await client.post(f"/api/feedback/{rows.wish}/handle", json={"status": "gone"})).status_code == 422
+    # ``unverified`` is the tool's to set: a row cannot be put back there.
+    for status in ("gone", "unverified"):
+        assert (await client.post(f"/api/feedback/{rows.wish}/handle", json={"status": status})).status_code == 422
+    assert (await client.get("/api/feedback", params={"group_id": GROUP, "status": "unverified"})).json()["total"] == 0
