@@ -10,6 +10,7 @@ import {
   MessagesSquareIcon,
   ScrollTextIcon,
   SearchIcon,
+  SlidersHorizontalIcon,
   TerminalIcon,
   TriangleAlertIcon,
   WrenchIcon,
@@ -253,6 +254,68 @@ function SystemEntry({ entry }: { entry: Entry }) {
       }
     >
       {missing ? <Missing chars={chars} /> : <Code value={text} language="markdown" className="max-h-[32rem]" />}
+    </Row>
+  );
+}
+
+/** What a model request carried besides its messages: the settings and the tools it offered. The first one of a
+ * run lists every tool; a later one only what changed. */
+function RequestEntry({ entry }: { entry: Entry }) {
+  const tools = entry.tools ?? [];
+  const dropped = entry.dropped ?? [];
+  const total = entry.tool_count ?? tools.length;
+  const deferred = tools.filter((t) => t.deferred).length;
+  const whole = tools.length === total && dropped.length === 0;
+  return (
+    <Row
+      at={entry.at}
+      line={
+        <TraceLine>
+          <TraceIcon>
+            <SlidersHorizontalIcon />
+          </TraceIcon>
+          <TraceTitle>请求参数</TraceTitle>
+          <TraceDescription>
+            {whole ? `工具 ${total} 个` : `工具 ${total} 个，其中变动 ${tools.length + dropped.length} 个`}
+          </TraceDescription>
+        </TraceLine>
+      }
+    >
+      <Facts
+        items={[
+          ...(entry.settings ? [["模型设置", <code className="font-mono text-xs wrap-anywhere">{JSON.stringify(entry.settings)}</code>] as [string, ReactNode]] : []),
+          ...(entry.output_mode ? [["输出方式", <span className="font-mono text-xs">{entry.output_mode}</span>] as [string, ReactNode]] : []),
+          ...(dropped.length ? [["不再提供", <span className="font-mono text-xs wrap-anywhere">{dropped.join(" ")}</span>] as [string, ReactNode]] : []),
+        ]}
+      />
+      {tools.length > 0 && (
+        <div className="grid gap-1">
+          <SubHeading>
+            {whole ? "提供给模型的工具" : "新增或有变动的工具"}
+            {deferred > 0 && <span className="ml-2 font-normal text-muted-foreground">{deferred} 个按需加载</span>}
+          </SubHeading>
+          <ul className="grid gap-0.5">
+            {tools.map((tool) => (
+              <li key={tool.name}>
+                <Disclosure
+                  label={
+                    <span className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-foreground">{tool.name}</span>
+                      {tool.deferred && <Badge variant="outline">按需加载</Badge>}
+                      {tool.output && <Badge variant="outline">输出</Badge>}
+                    </span>
+                  }
+                >
+                  <div className="grid gap-2">
+                    {tool.description && <Code value={tool.description} language="markdown" className="max-h-60" />}
+                    <Code title="参数" value={JSON.stringify(tool.parameters ?? {}, null, 2)} language="json" className="max-h-60" />
+                  </div>
+                </Disclosure>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </Row>
   );
 }
@@ -663,10 +726,13 @@ function FinalResult({ call, entry }: { call: ToolCallPart; entry?: Entry }) {
 
 function UsageText({ usage }: { usage: NonNullable<Entry["usage"]> }) {
   return (
-    <Hint content={`输入 ${usage.input ?? 0} tokens，其中缓存 ${usage.cached ?? 0}\n输出 ${usage.output ?? 0} tokens`}>
+    <Hint
+      content={`输入 ${usage.input ?? 0} tokens，其中读缓存 ${usage.cached ?? 0}、写缓存 ${usage.cache_write ?? 0}\n输出 ${usage.output ?? 0} tokens`}
+    >
       <span className="inline-flex flex-wrap gap-x-2 tabular-nums">
         <span>输入 {fmtTokens(usage.input ?? 0)}</span>
         {!!usage.cached && <span>缓存 {fmtTokens(usage.cached)}</span>}
+        {!!usage.cache_write && <span>写缓存 {fmtTokens(usage.cache_write)}</span>}
         <span>输出 {fmtTokens(usage.output ?? 0)}</span>
       </span>
     </Hint>
@@ -829,6 +895,8 @@ export function Transcript({ transcript: t, startedAt }: { transcript: Transcrip
           switch (e.kind) {
             case "system":
               return <SystemEntry key={i} entry={e} />;
+            case "request":
+              return <RequestEntry key={i} entry={e} />;
             case "user":
               return <UserEntry key={i} entry={e} source={t.source} />;
             case "assistant":

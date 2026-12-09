@@ -458,7 +458,7 @@ class Invocator:
         if not reply.full_text().strip() and not attached and not any(s.images for s in reply.sections):
             raise ModelRetry("mode=plain 要有一句话或一张图；不想回复就用 silent")
         if excess := reply.plain_excess(attached):
-            self.recorder.remark = (time.time(), f"mode=plain 的{excess}：改用合并转发发出")
+            self.recorder.remarks.append((time.time(), f"mode=plain 的{excess}：改用合并转发发出"))
             return reply.model_copy(update={"mode": "forward"})
         return reply
 
@@ -756,6 +756,11 @@ class Invocator:
         ident = await identity(self.qq)
         deps = self.deps
         images = await reply_images(deps, reply) if deps is not None else {}
+        named = dict.fromkeys(k.strip() for s in reply.sections for k in s.images)
+        if deps is not None and (lost := [k for k in named if k not in images]):
+            # Until now only a log line said so, and the record showed an answer that named pictures nobody got.
+            what = f"回复引用的 {'、'.join(lost)} 没有发出：取不到，或没过图片审核（原因在日志里）"
+            self.recorder.remarks.append((time.time(), what))
         self.meta.total_s = self.elapsed()
         if reply.mode == "plain":
             text = strip_markdown(reply.full_text())

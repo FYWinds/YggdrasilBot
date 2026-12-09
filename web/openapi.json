@@ -4597,6 +4597,24 @@
         ],
         "title": "AliasesResult"
       },
+      "AppOut": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "host": {
+            "type": "string",
+            "title": "Host"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "host"
+        ],
+        "title": "AppOut"
+      },
       "ArchiveIn": {
         "properties": {
           "archived": {
@@ -5124,6 +5142,7 @@
             "enum": [
               "system",
               "user",
+              "request",
               "assistant",
               "tool",
               "event"
@@ -5350,6 +5369,68 @@
               }
             ],
             "title": "Level"
+          },
+          "tools": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ToolSpec"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tools"
+          },
+          "dropped": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dropped"
+          },
+          "tool_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Count"
+          },
+          "settings": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settings"
+          },
+          "output_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Mode"
           }
         },
         "type": "object",
@@ -5357,7 +5438,7 @@
           "kind"
         ],
         "title": "Entry",
-        "description": "One turn. Fields beyond ``kind``/``at``/``parts`` apply to some kinds only (noted per field)."
+        "description": "One turn. Fields beyond ``kind``/``at``/``parts`` apply to some kinds only (noted per field).\n\n``request``: what a model request carried besides its messages and instructions. One stands before the first\nanswer of a run and before every later answer whose request differed; it holds what differed. Tool definitions\nand settings are code and configuration, so they are kept in ``metadata`` mode too."
       },
       "EventDecideIn": {
         "properties": {
@@ -9553,6 +9634,41 @@
         ],
         "title": "ToolCallPart"
       },
+      "ToolSpec": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "default": ""
+          },
+          "parameters": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Parameters",
+            "default": {}
+          },
+          "deferred": {
+            "type": "boolean",
+            "title": "Deferred",
+            "default": false
+          },
+          "output": {
+            "type": "boolean",
+            "title": "Output",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "ToolSpec",
+        "description": "A tool as a model request offered it: what the model read about it."
+      },
       "TopicOut": {
         "properties": {
           "id": {
@@ -9712,6 +9828,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/BotOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "app": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppOut"
               },
               {
                 "type": "null"
@@ -10083,6 +10209,11 @@
           "cached": {
             "type": "integer",
             "title": "Cached",
+            "default": 0
+          },
+          "cache_write": {
+            "type": "integer",
+            "title": "Cache Write",
             "default": 0
           }
         },

@@ -3,9 +3,10 @@
 :class:`TranscriptRecorder` is a capability added to every agent whose run the console shows (chat, tldr, report,
 ops). Each model request carries the whole history so far (``request_context.messages``, instructions included),
 so keeping the latest one plus its response gives the complete conversation even when the run fails or is
-cancelled later. Tool executions are timed per call id; that also covers tools that finished after the last model
-request (their results never went back to the model). ``on_change`` is called at every step (a request sent or
-answered, a tool started or ended), so the transcript can be written while the run goes.
+cancelled later. What a request carried besides (settings, tool definitions) is kept per request. Tool executions
+are timed per call id; that also covers tools that finished after the last model request (their results never went
+back to the model). ``on_change`` is called at every step (a request sent or answered, a tool started or ended), so
+the transcript can be written while the run goes.
 """
 
 import asyncio
@@ -34,7 +35,7 @@ from pydantic_ai.messages import TextPart as AiTextPart
 from pydantic_ai.messages import ThinkingPart as AiThinkingPart
 from pydantic_ai.messages import ToolCallPart as AiToolCallPart
 
-from yggdrasil.llm.errors import describe
+from yggdrasil.llm.errors import FALLBACK_ERRORS, describe
 from yggdrasil.transcript.notes import TraceNotes
 from yggdrasil.transcript.schema import (
     Entry,
@@ -44,6 +45,7 @@ from yggdrasil.transcript.schema import (
     TextPart,
     ThinkingPart,
     ToolCallPart,
+    ToolSpec,
     Usage,
 )
 
@@ -59,10 +61,22 @@ class ToolRecord:
     result: Any = None
 
 
+@dataclass(slots=True)
+class Sent:
+    """What one model request carried besides its messages and instructions."""
+
+    at: float
+    settings: dict[str, Any]
+    output_mode: str
+    tools: list[ToolSpec]
+    fallbacks: list[str] = field(default_factory=list)  # what the route's earlier models failed with
+
+
 @dataclass
 class TranscriptRecorder(AbstractCapability[Any]):
     history: list[ModelMessage] = field(default_factory=list)
     spans: list[tuple[float, float]] = field(default_factory=list)  # (start, end) of each answered model request
+    requests: list[Sent] = field(default_factory=list)  # one per model request sent, answered or not
     tools: dict[str, ToolRecord] = field(default_factory=dict)
     failure: tuple[float, str] | None = None  # (when, error) of a model request that raised
     # A run that continues an earlier answer's conversation: that conversation (sent as message history, shown by
@@ -70,7 +84,7 @@ class TranscriptRecorder(AbstractCapability[Any]):
     prior: list[ModelMessage] = field(default_factory=list)
     continued_from: str | None = None
     # What the pipeline did with the model's answer instead of sending it as written: (when, what).
-    remark: tuple[float, str] | None = None
+    remarks: list[tuple[float, str]] = field(default_factory=list)
     on_change: Callable[[], None] | None = None
 
     def _changed(self) -> None:
@@ -79,8 +93,11 @@ class TranscriptRecorder(AbstractCapability[Any]):
 
     async def wrap_model_request(self, ctx: Any, *, request_context: Any, handler: Any) -> ModelResponse:
         self.history = list(request_context.messages)
-        self._changed()
         started = time.time()
+        sent = _sent(started, request_context)
+        self.requests.append(sent)
+        self._changed()
+        noting = FALLBACK_ERRORS.set(sent.fallbacks)
         try:
             response = await handler(request_context)
         except asyncio.CancelledError:
@@ -89,6 +106,8 @@ class TranscriptRecorder(AbstractCapability[Any]):
             self.failure = (time.time(), describe(e)[:2000])
             self._changed()
             raise
+        finally:
+            FALLBACK_ERRORS.reset(noting)
         self.spans.append((started, time.time()))
         self.history.append(response)
         self._changed()
@@ -195,7 +214,12 @@ def _response(msg: ModelResponse, span: tuple[float, float] | None, notes: Trace
         parts=parts,
         model=msg.model_name,
         duration_ms=_ms(*span) if span else None,
-        usage=Usage(input=usage.input_tokens, output=usage.output_tokens, cached=usage.cache_read_tokens),
+        usage=Usage(
+            input=usage.input_tokens,
+            output=usage.output_tokens,
+            cached=usage.cache_read_tokens,
+            cache_write=usage.cache_write_tokens,
+        ),
         finish=msg.finish_reason,
     )
 
@@ -227,6 +251,7 @@ def entries(recorder: TranscriptRecorder, notes: TraceNotes, *, live: bool = Fal
     out: list[Entry] = []
     system: str | None = None
     responses = 0
+    shown: Sent | None = None  # the last request an entry was written for
     returned: set[str] = set()
     first_user = True
     # Message history comes back as copies (merged with the new request), so its parts are found by value.
@@ -240,6 +265,10 @@ def entries(recorder: TranscriptRecorder, notes: TraceNotes, *, live: bool = Fal
             continue
         if isinstance(msg, ModelResponse):
             span = recorder.spans[responses] if responses < len(recorder.spans) else None
+            if responses < len(recorder.requests):
+                request = recorder.requests[responses]
+                out += _request_entries(request, shown, answered=True)
+                shown = request
             responses += 1
             out.append(_response(msg, span, notes, full))
             continue
@@ -310,11 +339,59 @@ def entries(recorder: TranscriptRecorder, notes: TraceNotes, *, live: bool = Fal
                 continue
             entry.outcome = "cancelled"
         out.append(entry)
+    if len(recorder.requests) > responses:  # sent and not answered: still waiting, or it failed
+        out += _request_entries(recorder.requests[-1], shown, answered=False)
     if recorder.failure:
         when, error = recorder.failure
         text = f"模型请求失败：{error}" if full else "模型请求失败"
         out.append(Entry(kind="event", at=_at(when), level="error", text=text))
-    if recorder.remark:
-        when, text = recorder.remark
-        out.append(Entry(kind="event", at=_at(when), level="info", text=text))
+    out += [Entry(kind="event", at=_at(when), level="info", text=text) for when, text in recorder.remarks]
+    return out
+
+
+def _sent(at: float, request_context: Any) -> Sent:
+    """The settings and tool definitions of a request about to go out, as the agent hands them to the model class."""
+    params = request_context.model_request_parameters
+
+    def spec(tool: Any, *, output: bool) -> ToolSpec:
+        return ToolSpec(
+            name=tool.name,
+            description=tool.description or "",
+            parameters=tool.parameters_json_schema,
+            deferred=bool(getattr(tool, "defer_loading", False)),
+            output=output,
+        )
+
+    tools = [spec(t, output=False) for t in params.function_tools] + [spec(t, output=True) for t in params.output_tools]
+    settings = json.loads(json.dumps(dict(request_context.model_settings or {}), default=str))
+    return Sent(at, settings, str(params.output_mode), tools)
+
+
+def _request_entries(request: Sent, before: Sent | None, *, answered: bool) -> list[Entry]:
+    """The ``request`` entry of a model request, holding what differs from the request ``before`` (none when nothing
+    does), then what the route's earlier models failed with when a later one ``answered``."""
+    known = {tool.name: tool for tool in before.tools} if before else {}
+    names = {tool.name for tool in request.tools}
+    tools = [tool for tool in request.tools if known.get(tool.name) != tool]
+    dropped = [name for name in known if name not in names]
+    settings = request.settings if before is None or before.settings != request.settings else None
+    output_mode = request.output_mode if before is None or before.output_mode != request.output_mode else None
+    out: list[Entry] = []
+    if tools or dropped or settings is not None or output_mode is not None:
+        out.append(
+            Entry(
+                kind="request",
+                at=_at(request.at),
+                tools=tools,
+                dropped=dropped,
+                tool_count=len(request.tools),
+                settings=settings,
+                output_mode=output_mode,
+            )
+        )
+    if answered:
+        out += [
+            Entry(kind="event", at=_at(request.at), level="warn", text=f"路由里靠前的模型没答上，换下一个：{error}")
+            for error in request.fallbacks
+        ]
     return out

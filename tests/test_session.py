@@ -106,7 +106,7 @@ async def test_a_reply_resends_the_answers_run_unchanged() -> None:
 
     # The console shows this run's turns; the earlier ones belong to the earlier invocation.
     shown = entries(recorder, notes)
-    assert [e.kind for e in shown] == ["event", "system", "user", "assistant"]
+    assert [e.kind for e in shown] == ["event", "system", "user", "request", "assistant"]
     assert "inv-1" in (shown[0].text or "")
     assert shown[2].display == notes.context
     assert shown[2].parts[0].text == "<请求-ab12cd>为什么</请求-ab12cd>"  # pyright: ignore[reportAttributeAccessIssue]

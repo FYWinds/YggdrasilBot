@@ -86,6 +86,20 @@ export type AliasesResult = {
 };
 
 /**
+ * AppOut
+ */
+export type AppOut = {
+    /**
+     * Version
+     */
+    version: string;
+    /**
+     * Host
+     */
+    host: string;
+};
+
+/**
  * ArchiveIn
  */
 export type ArchiveIn = {
@@ -378,12 +392,16 @@ export type EmbedSpaceOut = {
  * Entry
  *
  * One turn. Fields beyond ``kind``/``at``/``parts`` apply to some kinds only (noted per field).
+ *
+ * ``request``: what a model request carried besides its messages and instructions. One stands before the first
+ * answer of a run and before every later answer whose request differed; it holds what differed. Tool definitions
+ * and settings are code and configuration, so they are kept in ``metadata`` mode too.
  */
 export type Entry = {
     /**
      * Kind
      */
-    kind: 'system' | 'user' | 'assistant' | 'tool' | 'event';
+    kind: 'system' | 'user' | 'request' | 'assistant' | 'tool' | 'event';
     /**
      * At
      */
@@ -449,6 +467,28 @@ export type Entry = {
      * Level
      */
     level?: 'info' | 'warn' | 'error' | null;
+    /**
+     * Tools
+     */
+    tools?: Array<ToolSpec> | null;
+    /**
+     * Dropped
+     */
+    dropped?: Array<string> | null;
+    /**
+     * Tool Count
+     */
+    tool_count?: number | null;
+    /**
+     * Settings
+     */
+    settings?: {
+        [key: string]: unknown;
+    } | null;
+    /**
+     * Output Mode
+     */
+    output_mode?: string | null;
 };
 
 /**
@@ -3010,6 +3050,36 @@ export type ToolCallPart = {
 };
 
 /**
+ * ToolSpec
+ *
+ * A tool as a model request offered it: what the model read about it.
+ */
+export type ToolSpec = {
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Description
+     */
+    description?: string;
+    /**
+     * Parameters
+     */
+    parameters?: {
+        [key: string]: unknown;
+    };
+    /**
+     * Deferred
+     */
+    deferred?: boolean;
+    /**
+     * Output
+     */
+    output?: boolean;
+};
+
+/**
  * TopicOut
  */
 export type TopicOut = {
@@ -3112,6 +3182,7 @@ export type TranscriptOut = {
         [key: string]: string;
     };
     bot?: BotOut | null;
+    app?: AppOut | null;
     /**
      * Updated At
      */
@@ -3329,6 +3400,10 @@ export type Usage = {
      * Cached
      */
     cached?: number;
+    /**
+     * Cache Write
+     */
+    cache_write?: number;
 };
 
 /**

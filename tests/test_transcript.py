@@ -10,13 +10,18 @@ import httpx
 import pytest
 from PIL import Image
 from pydantic_ai import Agent, BinaryContent, ModelRetry, RunContext, ToolReturn
+from pydantic_ai.capabilities import AbstractCapability
+from pydantic_ai.exceptions import ModelAPIError
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
+from pydantic_ai.models.fallback import FallbackModel
 from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.tools import ToolDefinition
 
 from tests.support.files import png
 from tests.support.qq import FakeQQ
 from tests.support.routes import Routes
 from yggdrasil.agent.media import keep_context_images
+from yggdrasil.llm.errors import note_fallback
 from yggdrasil.qq.model import QQError
 from yggdrasil.transcript.capture import TranscriptRecorder, entries
 from yggdrasil.transcript.notes import TraceNotes, blob_id
@@ -44,6 +49,7 @@ def _agent(
 
     @agent.tool
     async def lookup(ctx: RunContext[TraceNotes], q: str) -> str:
+        """查一个词条。"""
         if q == "bad":
             raise ModelRetry("q 不能是 bad")
         return f"结果：{q}"
@@ -84,6 +90,7 @@ async def test_a_run_reads_as_a_conversation() -> None:
     assert _kinds(items) == [
         "system",
         "user",
+        "request",  # what the first request carried; the later ones carried the same, so they add none
         "assistant",
         "tool:view_image:ok",
         "assistant",
@@ -95,17 +102,17 @@ async def test_a_run_reads_as_a_conversation() -> None:
     assert items[0].parts[0].text == "你是群聊助手。"  # pyright: ignore[reportAttributeAccessIssue]
     # The trigger's QQ context sits on the first user turn only.
     assert items[1].display == notes.context
-    call = items[2].parts[0]
+    call = items[3].parts[0]
     assert isinstance(call, TcPart)
     assert (call.id, call.args) == ("c1", {"id": 7})
     # The image view_image handed the model shows on its tool entry (not as a separate user turn), kept as a blob
     # that also stands in for the QQ image segment it came from.
-    image = items[3].parts[1]
+    image = items[4].parts[1]
     assert isinstance(image, ImagePart)
     assert image.blob == blob_id(PNG)
     assert notes.blobs[blob_id(PNG)].data == PNG
     assert notes.image_keys == {"abc.png": blob_id(PNG)}
-    assert "q 不能是 bad" in (items[5].parts[0].text or "")  # pyright: ignore[reportAttributeAccessIssue]
+    assert "q 不能是 bad" in (items[6].parts[0].text or "")  # pyright: ignore[reportAttributeAccessIssue]
     assert items[-1].model == "function:respond:"  # the name the model reported
     assert all(e.duration_ms is not None for e in items if e.kind == "assistant")
 
@@ -122,8 +129,8 @@ async def test_a_failed_run_keeps_what_happened_before_the_failure() -> None:
         await _agent(respond, recorder).run("问个问题", deps=notes)
 
     items = entries(recorder, notes)
-    assert _kinds(items) == ["system", "user", "assistant", "tool:lookup:ok", "event"]
-    assert items[3].parts[0].text == "结果：鹈鹕"  # pyright: ignore[reportAttributeAccessIssue]
+    assert _kinds(items) == ["system", "user", "request", "assistant", "tool:lookup:ok", "event"]
+    assert items[4].parts[0].text == "结果：鹈鹕"  # pyright: ignore[reportAttributeAccessIssue]
     assert items[-1].level == "error"
     assert "provider exploded" in (items[-1].text or "")
 
@@ -139,14 +146,14 @@ async def test_a_running_tool_has_no_result_until_the_run_is_cancelled() -> None
     task = asyncio.create_task(_agent(respond, recorder, started).run("跑个慢的", deps=notes))
     await started.wait()
     # While the run goes: the call is there without a result (the console shows it as running).
-    assert _kinds(entries(recorder, notes, live=True)) == ["system", "user", "assistant"]
+    assert _kinds(entries(recorder, notes, live=True)) == ["system", "user", "request", "assistant"]
     assert steps == [1, 2, 2]  # the request sent, its answer, the tool started
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
 
     items = entries(recorder, notes)
-    assert _kinds(items) == ["system", "user", "assistant", "tool:slow:cancelled"]
+    assert _kinds(items) == ["system", "user", "request", "assistant", "tool:slow:cancelled"]
     assert items[-1].parts == []
 
 
@@ -187,15 +194,88 @@ async def test_metadata_mode_keeps_shapes_without_content() -> None:
     await _agent(respond, recorder).run("看看 #7", deps=notes)
 
     items = entries(recorder, notes)
-    assert _kinds(items) == ["system", "user", "assistant", "tool:view_image:ok", "assistant"]
+    assert _kinds(items) == ["system", "user", "request", "assistant", "tool:view_image:ok", "assistant"]
     dumped = json.dumps([e.model_dump(mode="json") for e in items], ensure_ascii=False)
     for secret in ("你是群聊助手", "看看 #7", "图片 #7", "一只鸟", '"id": 7', "群聊原文"):
         assert secret not in dumped
     # Sizes, roles and tool names survive; no image bytes are kept.
     assert items[1].parts[0].chars == len("看看 #7")  # pyright: ignore[reportAttributeAccessIssue]
-    call = items[2].parts[0]
+    call = items[3].parts[0]
     assert isinstance(call, TcPart)
     assert (call.name, call.args) == ("view_image", None)
     assert call.chars > 0
     assert notes.blobs == {}
     assert notes.image_keys == {}
+
+
+async def test_the_record_holds_what_each_request_offered_the_model() -> None:
+    """Whether the model had a tool, and what it was told about it, is read from the record: with content capture
+    off too, since definitions and settings are code and configuration."""
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        if not _returned(messages):
+            return ModelResponse(parts=[ToolCallPart("lookup", {"q": "鹈鹕"}, tool_call_id="c1")])
+        return ModelResponse(parts=[TextPart("一只鸟")])
+
+    recorder = TranscriptRecorder()
+    notes = TraceNotes(full=False)
+    await _agent(respond, recorder).run("这是什么", deps=notes, model_settings={"temperature": 0.2})
+
+    items = entries(recorder, notes)
+    # One before the first answer; the second request carried the same, so it adds none.
+    assert _kinds(items) == ["system", "user", "request", "assistant", "tool:lookup:ok", "assistant"]
+    request = items[2]
+    assert request.settings == {"temperature": 0.2}
+    assert request.tool_count == 3
+    offered = {tool.name: tool for tool in request.tools or []}
+    assert set(offered) == {"view_image", "lookup", "slow"}
+    assert offered["lookup"].description == "查一个词条。"
+    assert offered["lookup"].parameters["properties"] == {"q": {"type": "string"}}
+
+
+async def test_a_later_request_shows_only_what_changed() -> None:
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        if not _returned(messages):
+            return ModelResponse(parts=[ToolCallPart("first", {}, tool_call_id="c1")])
+        return ModelResponse(parts=[TextPart("好")])
+
+    class OnceOnly(AbstractCapability[Any]):
+        async def prepare_tools(self, ctx: RunContext[Any], tool_defs: list[ToolDefinition]) -> list[ToolDefinition]:
+            return tool_defs if ctx.usage.requests == 0 else [tool for tool in tool_defs if tool.name != "first"]
+
+    recorder = TranscriptRecorder()
+    agent = Agent(FunctionModel(respond), capabilities=[recorder, OnceOnly()])
+
+    @agent.tool_plain
+    async def first() -> str:
+        return "一"
+
+    @agent.tool_plain
+    async def second() -> str:
+        return "二"
+
+    await agent.run("开始")
+
+    requests = [e for e in entries(recorder, TraceNotes()) if e.kind == "request"]
+    assert [(e.tool_count, [t.name for t in e.tools or []], e.dropped) for e in requests] == [
+        (2, ["first", "second"], []),
+        (1, [], ["first"]),
+    ]
+    assert requests[1].settings is None  # as before
+
+
+async def test_an_answer_from_the_fallback_model_says_what_the_first_choice_failed_with() -> None:
+    def down(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+        raise ModelAPIError("primary", "upstream overloaded")
+
+    def up(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+        return ModelResponse(parts=[TextPart("备用模型答的")])
+
+    recorder = TranscriptRecorder()
+    model = FallbackModel(FunctionModel(down), FunctionModel(up, model_name="backup"), fallback_on=note_fallback)
+    await Agent(model, capabilities=[recorder]).run("在吗")
+
+    items = entries(recorder, TraceNotes())
+    assert _kinds(items) == ["user", "request", "event", "assistant"]
+    assert (items[2].level, items[3].model) == ("warn", "backup")
+    assert "upstream overloaded" in (items[2].text or "")

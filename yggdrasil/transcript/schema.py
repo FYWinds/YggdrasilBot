@@ -58,7 +58,18 @@ Part = Annotated[TextPart | ThinkingPart | ImagePart | ToolCallPart | OutputPart
 class Usage(BaseModel):
     input: int = 0
     output: int = 0
-    cached: int = 0
+    cached: int = 0  # of the input, read from the provider's cache
+    cache_write: int = 0  # of the input, written to it
+
+
+class ToolSpec(BaseModel):
+    """A tool as a model request offered it: what the model read about it."""
+
+    name: str
+    description: str = ""
+    parameters: dict[str, Any] = {}  # the JSON schema of its arguments
+    deferred: bool = False  # sent with defer_loading: the model sees it once it has loaded its skill
+    output: bool = False  # an output tool (the structured answer), not a function
 
 
 class QQMessage(BaseModel):
@@ -163,9 +174,13 @@ class BridgeCall(BaseModel):
 
 
 class Entry(BaseModel):
-    """One turn. Fields beyond ``kind``/``at``/``parts`` apply to some kinds only (noted per field)."""
+    """One turn. Fields beyond ``kind``/``at``/``parts`` apply to some kinds only (noted per field).
 
-    kind: Literal["system", "user", "assistant", "tool", "event"]
+    ``request``: what a model request carried besides its messages and instructions. One stands before the first
+    answer of a run and before every later answer whose request differed; it holds what differed. Tool definitions
+    and settings are code and configuration, so they are kept in ``metadata`` mode too."""
+
+    kind: Literal["system", "user", "request", "assistant", "tool", "event"]
     at: datetime | None = None
     parts: list[Part] = []
     display: Display | None = None  # user (qq_context) and tool entries
@@ -183,3 +198,9 @@ class Entry(BaseModel):
     # event
     text: str | None = None
     level: Literal["info", "warn", "error"] | None = None
+    # request
+    tools: list[ToolSpec] | None = None  # offered for the first time, or changed since the request before
+    dropped: list[str] | None = None  # names offered by the request before and no longer
+    tool_count: int | None = None  # how many tools the request offered in all
+    settings: dict[str, Any] | None = None  # the model settings (thinking, ...); None: as the request before
+    output_mode: str | None = None  # how the structured answer is asked for (tool, prompted, ...); None: as before

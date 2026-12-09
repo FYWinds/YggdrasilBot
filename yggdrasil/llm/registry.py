@@ -30,6 +30,7 @@ from pydantic_ai.usage import UsageLimits
 from yggdrasil.config import APP_CONFIG
 from yggdrasil.core.metrics import LLM_REQUESTS, LLM_TOKENS
 from yggdrasil.llm.catalog import UPSTREAM_PREFIX, ModelCaps
+from yggdrasil.llm.errors import note_fallback
 from yggdrasil.llm.streaming import MeteredModel
 from yggdrasil.runtime import ProviderInfo, Route, Snapshot, snapshot
 
@@ -337,7 +338,8 @@ def chat_model(
     if r.fallback_provider_id and r.fallback_model:
         fb_p = snap.providers.get(r.fallback_provider_id)
         if fb_p and fb_p.enabled:
-            model = FallbackModel(primary, _build_model(task, r.fallback_model, fb_p, forced, pinned))
+            fallback = _build_model(task, r.fallback_model, fb_p, forced, pinned)
+            model = FallbackModel(primary, fallback, fallback_on=note_fallback)
     settings: dict[str, Any] = {k: v for k, v in r.params.items() if k in _SETTING_KEYS}
     limits = default_limits or UsageLimits()
     if r.limits:
