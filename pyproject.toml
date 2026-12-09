@@ -73,6 +73,7 @@ dev = [
 test = [
     "pytest",
     "pytest-asyncio",
+    "pytest-randomly",
     "nonebug",
     "fakeredis[lua]>=2.40.0",
     "looptime>=0.9",

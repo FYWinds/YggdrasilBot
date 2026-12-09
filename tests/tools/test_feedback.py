@@ -1,7 +1,6 @@
 """record_feedback: what a member says about the bot becomes a row for its maintainers, and a private message to the
 superusers (rows in the local database are removed afterwards)."""
 
-import random
 from collections.abc import AsyncIterator, Callable
 from typing import Any
 
@@ -142,7 +141,7 @@ async def test_a_run_records_only_a_few_and_none_without_a_summary() -> None:
 
 async def test_a_remark_in_reply_to_an_answer_names_that_answer(monkeypatch: pytest.MonkeyPatch) -> None:
     """Through the pipeline: the model hears a complaint in a reply to one of the bot's messages and records it."""
-    answer = random.randint(1, 2**30)
+    answer = 5001
 
     def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         assert "record_feedback" in {tool.name for tool in info.function_tools}  # every run has it

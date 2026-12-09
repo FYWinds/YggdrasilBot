@@ -50,6 +50,15 @@ def pytest_runtest_call(item: pytest.Item) -> Generator[None]:
         pytest.fail(f"{item.nodeid} reached the database without @pytest.mark.db", pytrace=False)
 
 
+@pytest.hookimpl(wrapper=True, tryfirst=True)  # outside pytest's own wrapper, which writes the summary of failures
+def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter, config: pytest.Config) -> Generator[None]:
+    """The seed of this run's test order, under the summary of failures: ``-q`` hides pytest-randomly's own line."""
+    yield
+    seed = config.getoption("randomly_seed", None)  # None under ``-p no:randomly``
+    if seed is not None:
+        terminalreporter.write_line(f"test order: --randomly-seed={seed}")
+
+
 @pytest.fixture(scope="session")
 async def _db_engine() -> AsyncIterator[None]:
     """The engine of the test database: reachable, its connections tagged, disposed after the run."""
