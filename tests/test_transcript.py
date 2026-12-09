@@ -16,14 +16,22 @@ from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCall
 from pydantic_ai.models.fallback import FallbackModel
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.tools import ToolDefinition
+from pydantic_ai.usage import UsageLimits
 
+from tests.support.agent import run_ctx
 from tests.support.files import png
+from tests.support.models import streaming_model
 from tests.support.qq import FakeQQ
 from tests.support.routes import Routes
-from yggdrasil.agent.media import keep_context_images
+from yggdrasil.agent.media import keep_context_images, model_image
+from yggdrasil.agent.tools import base as tool_base
+from yggdrasil.agent.tools import images as image_tools
 from yggdrasil.llm.errors import note_fallback
+from yggdrasil.llm.registry import ResolvedModel
+from yggdrasil.moderation import image as image_moderation
 from yggdrasil.qq.model import QQError
-from yggdrasil.transcript.capture import TranscriptRecorder, entries
+from yggdrasil.settings import Settings
+from yggdrasil.transcript.capture import TranscriptRecorder, entries, take_side_calls
 from yggdrasil.transcript.notes import TraceNotes, blob_id
 from yggdrasil.transcript.schema import Entry, ImagePart, QQContextDisplay, QQMessage
 from yggdrasil.transcript.schema import ToolCallPart as TcPart
@@ -279,3 +287,52 @@ async def test_an_answer_from_the_fallback_model_says_what_the_first_choice_fail
     assert _kinds(items) == ["user", "request", "event", "assistant"]
     assert (items[2].level, items[3].model) == ("warn", "backup")
     assert "upstream overloaded" in (items[2].text or "")
+
+
+def _vision_route(monkeypatch: pytest.MonkeyPatch, answer: str) -> None:
+    """The vision route answers every call with ``answer``."""
+
+    def respond(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+        return ModelResponse(parts=[TextPart(answer)])
+
+    def route(task: str, **_: Any) -> ResolvedModel:
+        return ResolvedModel(task, streaming_model(respond), {"temperature": 0.0}, UsageLimits(), "test/eyes")
+
+    monkeypatch.setattr(tool_base, "chat_model", route)
+    monkeypatch.setattr(image_moderation, "chat_model", route)
+
+
+async def test_a_picture_described_for_a_tool_is_kept_with_the_call_that_asked(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The vision route's own request and answer were nowhere: only the text the tool passed on."""
+    _vision_route(monkeypatch, "一只橙色的猫")
+    ctx = run_ctx(tool_call_id="c1")
+
+    assert await tool_base.vision(ctx, [model_image(png("orange"))], "这是什么") == "一只橙色的猫"
+
+    [call] = take_side_calls(ctx.deps.notes, "c1") or []
+    assert call.name == "vision"
+    assert _kinds(call.entries) == ["system", "user", "request", "assistant"]
+    asked = call.entries[1]
+    assert asked.display is None  # the run's QQ context belongs to the run's own first turn
+    assert asked.parts[0].text == "这是什么"  # pyright: ignore[reportAttributeAccessIssue]
+    assert any(isinstance(part, ImagePart) and part.blob in ctx.deps.notes.blobs for part in asked.parts)
+    assert call.entries[2].settings == {"temperature": 0.0}
+    assert call.entries[3].parts[0].text == "一只橙色的猫"  # pyright: ignore[reportAttributeAccessIssue]
+    assert take_side_calls(ctx.deps.notes, "c1") is None  # taken, not kept twice
+
+
+async def test_a_picture_moderated_outside_any_tool_shows_after_the_conversation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _vision_route(monkeypatch, "UNSAFE: gore")
+    moderated = Settings.model_validate({"moderation": {"enabled": True, "check_output": True}})
+    ctx = run_ctx(settings=moderated)
+
+    with pytest.raises(Exception, match="审核没通过"):
+        await image_tools.screen_image(ctx.deps, png())
+
+    [event] = entries(TranscriptRecorder(), ctx.deps.notes)
+    assert (event.kind, event.text) == ("event", "另外调用了模型：image_moderation")
+    [call] = event.calls or []
+    assert _kinds(call.entries) == ["system", "user", "request", "assistant"]
+    assert call.entries[3].parts[0].text == "UNSAFE: gore"  # pyright: ignore[reportAttributeAccessIssue]

@@ -46,14 +46,17 @@ def needs_image_check(settings: Settings) -> bool:
     return settings.moderation.enabled and settings.moderation.check_output
 
 
-async def screen_image(deps: Deps, blob: bytes, *, check: Any = None) -> bytes:
+async def screen_image(deps: Deps, blob: bytes, *, check: Any = None, call_id: str | None = None) -> bytes:
     """An image the bot is about to send: checked to be a picture, and moderated when the group moderates output
     (the moderation model gets it fitted to a vision model's limits). Returned as it came:
-    :func:`~yggdrasil.agent.media.compact_image` prepares what goes out."""
+    :func:`~yggdrasil.agent.media.compact_image` prepares what goes out. The moderation call goes into the run's
+    record, on tool call ``call_id`` when a tool asked for it."""
     if not needs_image_check(deps.settings):
         await asyncio.to_thread(_verify_image, blob)
         return blob
     verdict: ImageVerdict = await (check or check_image)(await asyncio.to_thread(_for_moderation, blob))
+    if verdict.record is not None:
+        deps.notes.sub(call_id, "image_moderation", verdict.record)
     if verdict.model:
         deps.vision_tokens.append((verdict.model, verdict.input_tokens, verdict.output_tokens))
     if not verdict.safe:
@@ -247,7 +250,8 @@ async def generate_image(
     deps.vision_tokens.append((result.model, result.input_tokens, result.output_tokens))
     # Moderated here, not when the reply goes out: the model must learn now that it has no picture to send.
     pictures = [
-        await asyncio.to_thread(compact_image, await screen_image(deps, data), ours=True) for data, _ in result.images
+        await asyncio.to_thread(compact_image, await screen_image(deps, data, call_id=ctx.tool_call_id), ours=True)
+        for data, _ in result.images
     ]
     caption = caption.strip()
     keys = [_made(deps, picture, caption, "generate") for picture in pictures]

@@ -171,6 +171,16 @@ class BridgeCall(BaseModel):
     outcome: Outcome = "ok"
     duration_ms: int | None = None
     display: Display | None = None
+    calls: list["SubCall"] | None = None  # the model calls the tool made on the side
+
+
+class SubCall(BaseModel):
+    """A model call a tool or the pipeline made on the side (describing a picture for a model that cannot see,
+    moderating a picture, writing a notice), as its own short conversation: its instructions, what it was sent,
+    what the request carried, the answer. Kept on the tool entry that made it, or on an event entry."""
+
+    name: str
+    entries: list["Entry"] = []
 
 
 class Entry(BaseModel):
@@ -204,3 +214,9 @@ class Entry(BaseModel):
     tool_count: int | None = None  # how many tools the request offered in all
     settings: dict[str, Any] | None = None  # the model settings (thinking, ...); None: as the request before
     output_mode: str | None = None  # how the structured answer is asked for (tool, prompted, ...); None: as before
+    # tool and event
+    calls: list[SubCall] | None = None  # the model calls it made on the side
+
+
+SubCall.model_rebuild()
+BridgeCall.model_rebuild()

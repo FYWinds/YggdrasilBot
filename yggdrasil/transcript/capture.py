@@ -42,6 +42,7 @@ from yggdrasil.transcript.schema import (
     ImagePart,
     Outcome,
     Part,
+    SubCall,
     TextPart,
     ThinkingPart,
     ToolCallPart,
@@ -241,19 +242,49 @@ def _tool_entry(
         duration_ms=_ms(record.started, record.ended) if record else None,
         display=notes.displays.get(call_id),
         bridge=notes.bridge.get(call_id),
+        calls=_subs(notes, call_id),
     )
+
+
+def _subs(notes: TraceNotes, call_id: str) -> list[SubCall] | None:
+    """The model calls made on the side by tool call ``call_id`` ("": by the pipeline), each as its conversation."""
+    made = notes.subs.get(call_id)
+    if not made:
+        return None
+    return [
+        SubCall(name=name, entries=_conversation(recorder, notes, live=False, top=False)) for name, _, recorder in made
+    ]
+
+
+def take_side_calls(notes: TraceNotes, call_id: str) -> list[SubCall] | None:
+    """The model calls made on the side under ``call_id``, taken out of ``notes``: for a caller that writes its own
+    record of that call (the tool bridge) instead of leaving it to :func:`entries`."""
+    calls = _subs(notes, call_id)
+    notes.subs.pop(call_id, None)
+    return calls
 
 
 def entries(recorder: TranscriptRecorder, notes: TraceNotes, *, live: bool = False) -> list[Entry]:
     """The run's conversation; images referenced by the entries are added to ``notes.blobs``. ``live``: the run is
     still going, so a tool without a result is running, not cancelled, and gets no entry yet."""
+    out = _conversation(recorder, notes, live=live, top=True)
+    # Those the pipeline made itself, after the conversation they followed.
+    for (name, when, _), call in zip(notes.subs.get("", []), _subs(notes, "") or [], strict=True):
+        out.append(Entry(kind="event", at=_at(when), level="info", text=f"另外调用了模型：{name}", calls=[call]))
+    out += [Entry(kind="event", at=_at(when), level="info", text=text) for when, text in recorder.remarks]
+    return out
+
+
+def _conversation(recorder: TranscriptRecorder, notes: TraceNotes, *, live: bool, top: bool) -> list[Entry]:
+    """What ``recorder`` saw as entries. ``top``: it is the run's own conversation, whose first user turn shows the
+    QQ context; a model call on the side has none."""
     full = notes.full
     out: list[Entry] = []
     system: str | None = None
     responses = 0
     shown: Sent | None = None  # the last request an entry was written for
     returned: set[str] = set()
-    first_user = True
+    first_user = top
     # Message history comes back as copies (merged with the new request), so its parts are found by value.
     prior = [p for m in recorder.prior for p in m.parts]
     if recorder.continued_from:
@@ -345,7 +376,6 @@ def entries(recorder: TranscriptRecorder, notes: TraceNotes, *, live: bool = Fal
         when, error = recorder.failure
         text = f"模型请求失败：{error}" if full else "模型请求失败"
         out.append(Entry(kind="event", at=_at(when), level="error", text=text))
-    out += [Entry(kind="event", at=_at(when), level="info", text=text) for when, text in recorder.remarks]
     return out
 
 

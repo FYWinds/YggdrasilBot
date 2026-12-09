@@ -580,7 +580,7 @@ class Invocator:
             )
             if self.settings.moderation.notify_group_on_review:
                 with contextlib.suppress(Exception):
-                    notice = await ack_mod.review_notice(mod_text, self.settings)
+                    notice = await ack_mod.review_notice(mod_text, self.settings, self.notes)
                     if notice:
                         await self._send_text(notice)
             await self._status(self.settings.interaction.review_emoji)

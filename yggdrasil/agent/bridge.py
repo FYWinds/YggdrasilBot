@@ -51,7 +51,7 @@ from yggdrasil.sandbox.job_model import Job
 from yggdrasil.sandbox.jobs import runner
 from yggdrasil.settings import Settings
 from yggdrasil.tools.errors import ToolError
-from yggdrasil.transcript.capture import text_part
+from yggdrasil.transcript.capture import take_side_calls, text_part
 from yggdrasil.transcript.notes import TraceNotes
 from yggdrasil.transcript.schema import BridgeCall, Entry
 from yggdrasil.transcript.store import append_job
@@ -341,6 +341,7 @@ async def _record(
         outcome="error" if failed else "ok",
         duration_ms=int(elapsed * 1000),
         display=notes.displays.pop(call_id, None),
+        calls=take_side_calls(notes, call_id),
     )
     LOGGER.bind(audit="sandbox", action="bridge_call", group=grant.group_id, job=grant.job_id).info(
         "tool bridge {}: {} {} in {:.1f}s", grant.job_id, name, call.outcome, elapsed

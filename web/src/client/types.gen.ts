@@ -268,6 +268,10 @@ export type BridgeCall = {
     } & HitsDisplay) | ({
         kind: 'images';
     } & ImagesDisplay) | null;
+    /**
+     * Calls
+     */
+    calls?: Array<SubCall> | null;
 };
 
 /**
@@ -489,6 +493,10 @@ export type Entry = {
      * Output Mode
      */
     output_mode?: string | null;
+    /**
+     * Calls
+     */
+    calls?: Array<SubCall> | null;
 };
 
 /**
@@ -2969,6 +2977,24 @@ export type StickerOut = {
 };
 
 export type StickerStatus = 'fetching' | 'untagged' | 'ready' | 'failed';
+
+/**
+ * SubCall
+ *
+ * A model call a tool or the pipeline made on the side (describing a picture for a model that cannot see,
+ * moderating a picture, writing a notice), as its own short conversation: its instructions, what it was sent,
+ * what the request carried, the answer. Kept on the tool entry that made it, or on an event entry.
+ */
+export type SubCall = {
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Entries
+     */
+    entries?: Array<Entry>;
+};
 
 /**
  * TaskRouteRow
