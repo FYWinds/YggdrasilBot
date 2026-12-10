@@ -62,7 +62,7 @@ async def test_chat_offers_the_picture_tools_only_after_the_model_loads_them() -
     await _run(script, "chat", ["read_url", *RENDER, "generate_image"])
 
     assert script.offered[0] == {"read_url", "load_capability"}
-    assert "按群友的描述画图" in script.instructions[0]  # the catalog line says what loading it is for
+    assert draw.GENERATE_DESCRIPTION in script.instructions[0]  # the catalog line says what loading it is for
     assert script.offered[1] >= {*RENDER, "generate_image"}
     [loaded] = script.returned
     assert "render_markdown" in loaded["instructions"]
@@ -73,7 +73,7 @@ async def test_the_skill_says_nothing_about_a_tool_the_group_has_off() -> None:
     script = Script(ToolCallPart("load_capability", {"id": "draw"}), DONE)
     await _run(script, "chat", ["read_url", *RENDER])
 
-    assert "画图、改图" not in script.instructions[0]
+    assert draw.GENERATE_DESCRIPTION not in script.instructions[0]
     assert "generate_image" not in script.offered[1]
     assert "generate_image" not in script.returned[0]["instructions"]
 
