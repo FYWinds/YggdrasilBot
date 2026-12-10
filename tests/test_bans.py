@@ -1,13 +1,11 @@
 """Bans: for a set time the bot does not answer a member, and marks what he asks for with the ban reaction instead."""
 
 import dataclasses
-import warnings
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime, timedelta
 from types import ModuleType
-from typing import Any, cast
+from typing import cast
 
-import nonebot
 import pytest
 from pydantic_ai import RunContext
 from pydantic_ai.models.test import TestModel
@@ -15,6 +13,7 @@ from pydantic_ai.usage import RunUsage
 from sqlalchemy import delete, select
 
 from tests.support.groups import fresh_group
+from tests.support.plugin import load_plugin
 from tests.support.qq import FakeQQ, incoming
 from yggdrasil.agent.deps import Handles
 from yggdrasil.db.models import Ban, ConfigAudit
@@ -48,10 +47,7 @@ IN_PRIVATE = dataclasses.replace(TLDR, id=2, scope="private")  # a private chat 
 
 @pytest.fixture
 def plugin(snapshot: Callable[..., Snapshot]) -> ModuleType:
-    with warnings.catch_warnings():  # no adapter registered: routing doesn't need one
-        warnings.filterwarnings("ignore", "No adapters found", RuntimeWarning)
-        nonebot.require("nonebot_plugin_alconna")
-        module = nonebot.require("yggdrasil.bot.plugin")
+    module = load_plugin()
     groups = {g: GroupInfo(g, "g", True, {}) for g in (GROUP, OTHER_GROUP)}
     snapshot(groups=groups, triggers=(TLDR, IN_PRIVATE), superusers=frozenset({OWNER}))
     return module
@@ -70,9 +66,7 @@ def asks(user_id: int, group_id: int | None = GROUP, message_id: int = 7) -> Inc
 
 async def started(plugin: ModuleType, qq: FakeQQ, m: Incoming) -> bool:
     """Whether the message starts a command."""
-    state: dict[str, Any] = {}
-    await plugin.dispatch(qq, m, state)
-    return plugin.STATE_KEY in state
+    return await plugin.dispatch(qq, m) is not None
 
 
 async def test_a_banned_member_gets_the_ban_reaction_and_nothing_else(

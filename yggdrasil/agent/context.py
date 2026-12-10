@@ -125,7 +125,7 @@ async def quoted_message(incoming: Incoming, self_id: int) -> TargetMessage | No
     segs = r.segments
     is_self = r.sender.user_id == self_id
     if is_self and incoming.group_id is not None:
-        await WRITER.flush()
+        await WRITER.settle()
         segs = await _own_segments(incoming.group_id, r.message_id) or segs
     return TargetMessage(
         qq_message_id=r.message_id,
@@ -295,7 +295,7 @@ async def build_context(
         and not trigger_norm.urls
     )
     if group_id is not None:
-        await WRITER.flush()  # also lets recent_chat / search tools see the latest messages
+        await WRITER.settle()  # also lets recent_chat / search tools see the latest messages
     recent: list[search.MessageView] = []
     if group_id is not None and (background or bare_tldr):
         try:
@@ -493,7 +493,7 @@ async def build_followup_context(
     cfg = settings.context
     blocks = _Blocks(nonce)
     trigger = trigger_message(incoming, self_id)
-    await WRITER.flush()
+    await WRITER.settle()
     try:
         newer = await search.messages_after(group_id, seen_message_id, since)
     except Exception:

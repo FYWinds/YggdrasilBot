@@ -230,3 +230,34 @@ async def test_the_instruction_is_read_like_a_chat_request(
     assert f"封禁 @阿明({member}) 240s (img#2)" in prompt  # who, by name and number, and the picture sent along
     assert "看这个[图片] (img#1)" in prompt  # the quoted message with its picture
     assert tools >= {"view_image", "expand_forward", "read_file", "read_url"}
+    assert "recall_message" not in tools  # the quoted message is not one of the bot's own
+
+
+@pytest.mark.db
+@pytest.mark.usefixtures("recorded")
+async def test_replying_to_one_of_the_bots_messages_lets_ops_recall_it(
+    snapshot: Callable[..., runtime.Snapshot], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # v0.10.32 built the tool list before it had read the quoted message: the prompt said to recall, the tool was gone.
+    group = fresh_group()
+    snapshot(groups={group: runtime.GroupInfo(group, "g", True, {})}, superusers=frozenset({OWNER}))
+    offered: list[set[str]] = []
+
+    def respond(_messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        offered.append({tool.name for tool in info.function_tools})
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"mode": "reply", "text": "好"})])
+
+    def model(task: str, **_: object) -> ResolvedModel:
+        return ResolvedModel(task, streaming_model(respond), {}, UsageLimits(), "test")
+
+    monkeypatch.setattr(ops_agent, "chat_model", model)
+    qq = FakeQQ({"login": Login(BOT, "Yggdrasil"), "react": None}, self_id=BOT)
+    mine = Message(41, group, Sender(BOT, "Yggdrasil"), 1760000000, [seg.text("发错了的一条")])
+    try:
+        m = incoming("ops 撤回", group_id=group, user_id=OWNER, self_id=BOT, message_id=42, to_me=True, reply=mine)
+        await ops_agent.run_ops(qq, m, "撤回")
+    finally:
+        async with get_session() as s:
+            await s.execute(delete(Invocation).where(Invocation.group_id == group))
+
+    assert "recall_message" in offered[0]

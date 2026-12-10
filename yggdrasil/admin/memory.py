@@ -22,6 +22,7 @@ from yggdrasil.db.models import (
 )
 from yggdrasil.db.session import get_session
 from yggdrasil.memory import topics
+from yggdrasil.memory.privacy import HAS_CONTENT, forget_user
 
 router = APIRouter(prefix="/memory", tags=["memory"])
 
@@ -424,7 +425,8 @@ async def list_profiles(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
 ) -> Page[ProfileOut]:
-    cond = []
+    # An emptied row only remembers that the profile was forgotten (``memory.privacy``): nothing to list.
+    cond: list[ColumnElement[bool]] = [or_(UserProfile.opted_out, HAS_CONTENT)]
     if group_id is not None:
         cond.append(UserProfile.group_id == group_id)
     if q:
@@ -465,15 +467,12 @@ async def get_profile(group_id: int, user_id: int) -> ProfileDetail:
 
 @router.delete("/profiles/{group_id}/{user_id}", openapi_extra=NEEDS_CONFIRM)
 async def delete_profile(group_id: int, user_id: int, actor: Actor) -> Ok:
+    # As 忘记我 does it: the row stays, with the member's opt-out (``memory.privacy.forget_user``).
+    counts = await forget_user(group_id, user_id)
+    if not counts["profiles"] and not counts["facts"]:
+        raise not_found("画像")
     async with change(actor, "profile", "delete", f"{group_id}:{user_id}") as c:
-        p = await c.session.get(UserProfile, (group_id, user_id))
-        facts = await c.session.execute(
-            delete(UserProfileFact).where(UserProfileFact.group_id == group_id, UserProfileFact.user_id == user_id)
-        )
-        if p is None and not facts.rowcount:  # pyright: ignore[reportAttributeAccessIssue]
-            raise not_found("画像")
-        if p is not None:
-            await c.session.delete(p)
+        c.detail = counts
     return Ok()
 
 

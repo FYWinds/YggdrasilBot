@@ -95,6 +95,7 @@ def _per_protocol(self_ids: set[str]) -> list[tuple[float, dict[str, str]]]:
 def _register_gauges() -> None:
     from yggdrasil.bot import state
     from yggdrasil.core.metrics import observe_gauge
+    from yggdrasil.ingest.writer import WRITER
 
     observe_gauge("ygg.qq.connected", "{bot}", lambda: _per_protocol(set(state.connected)))
     # Connected and not reported logged out: what actually decides whether QQ messages flow.
@@ -107,6 +108,8 @@ def _register_gauges() -> None:
         return [(now - state.last_heartbeat[s], {"self_id": s}) for s in onebot if s in state.last_heartbeat]
 
     observe_gauge("ygg.qq.heartbeat_age", "s", heartbeat_age)
+    # A few between flushes; one that keeps growing means the database is refusing what the groups say.
+    observe_gauge("ygg.ingest.queue", "{message}", lambda: [(float(WRITER.pending), {})])
     observe_gauge("ygg.review.pending", "{review}", lambda: _gauges.get("review", []))
     observe_gauge("ygg.partitions.runway", "mo", lambda: _gauges.get("runway", []))
     observe_gauge("ygg.memory.lag", "{message}", lambda: _gauges.get("lag", []))
@@ -157,9 +160,6 @@ def main() -> None:
         nickname=set(),
         log_level=LOG_CONFIG.level,
         superusers={str(u) for u in APP_CONFIG.bootstrap_superusers},
-        alconna_use_command_start=False,
-        alconna_auto_send_output=False,
-        alconna_response_self=False,
         fastapi_reload=False,
         # FastAPI >= 0.142 adds its own OTLP exporters from OTEL_EXPORTER_OTLP_ENDPOINT at lifespan
         # startup, on top of setup_telemetry's: every span and metric was exported twice.
@@ -192,7 +192,6 @@ def main() -> None:
     else:
         mount(app)
 
-    nonebot.load_plugin("nonebot_plugin_alconna")
     nonebot.load_plugin("yggdrasil.bot.plugin")
 
     @driver.on_startup
@@ -250,8 +249,10 @@ def main() -> None:
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await task
         await runner().aclose()  # in-flight job visits; the jobs keep running and are resumed on restart
-        with contextlib.suppress(Exception):
+        try:
             await WRITER.flush()
+        except Exception:
+            LOGGER.exception("shutdown: {} messages were not stored", WRITER.pending)
         await dispose_engine()
         shutdown_telemetry()
 

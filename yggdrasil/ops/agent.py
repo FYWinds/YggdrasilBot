@@ -145,6 +145,8 @@ async def run_ops(qq: QQ, incoming: Incoming, instruction: str) -> Outcome:
         trace_id = current_trace_id()
         try:
             await react(qq, group_id, incoming.message_id, settings.interaction.received_emoji)
+            # Before the agent: which tools it gets depends on what was read (``deps.quoted``).
+            asked = await _read(incoming, instruction, deps, nonce)
             agent: Agent[OpsDeps, OpsReply] = Agent(
                 resolved.model,
                 output_type=OpsReply,
@@ -171,13 +173,7 @@ async def run_ops(qq: QQ, incoming: Incoming, instruction: str) -> Outcome:
             )
             result = await agent.run(
                 await inline_images(
-                    await _read(incoming, instruction, deps, nonce),
-                    qq,
-                    group_id,
-                    incoming.user_id,
-                    "ops",
-                    settings.context.inline_images,
-                    deps.notes,
+                    asked, qq, group_id, incoming.user_id, "ops", settings.context.inline_images, deps.notes
                 ),
                 deps=deps,
                 model_settings=resolved.settings,

@@ -348,7 +348,7 @@ YggdrasilBot is built on these open-source projects. Thanks to everyone who writ
 | Area | Projects |
 |---|---|
 | QQ access | [Yogurt](https://github.com/LagrangeDev/acidify) (Milky), [SnowLuma](https://github.com/SnowLuma/SnowLuma) (OneBot v11) |
-| Bot framework | [NoneBot2](https://github.com/nonebot/nonebot2), [nonebot-plugin-alconna](https://github.com/nonebot/plugin-alconna) |
+| Bot framework | [NoneBot2](https://github.com/nonebot/nonebot2) |
 | Agents | [pydantic-ai](https://github.com/pydantic/pydantic-ai) |
 | Storage and search | [PostgreSQL](https://www.postgresql.org), [ParadeDB](https://github.com/paradedb/paradedb), [pgvector](https://github.com/pgvector/pgvector), [SQLAlchemy](https://github.com/sqlalchemy/sqlalchemy), [Alembic](https://github.com/sqlalchemy/alembic) |
 | Background jobs | [taskiq](https://github.com/taskiq-python/taskiq), [Redis](https://github.com/redis/redis) |
