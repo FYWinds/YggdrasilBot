@@ -14,24 +14,30 @@ from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage, UsageLimits
 from sqlalchemy import delete, select
 
+from tests.support.groups import fresh_group
 from tests.support.models import prompt_of, streaming_model
 from tests.support.qq import FakeQQ, incoming
 from yggdrasil import runtime
-from yggdrasil.db.models import ConfigAudit, Invocation, Provider
+from yggdrasil.agent.deps import Handles
+from yggdrasil.db.models import ConfigAudit, Invocation, Provider, UserAlias
 from yggdrasil.db.session import get_session
+from yggdrasil.ingest.writer import IncomingMessage
 from yggdrasil.llm.registry import ResolvedModel
 from yggdrasil.ops import agent as ops_agent
 from yggdrasil.ops import panel
 from yggdrasil.ops.tools import OpsDeps, api_call, api_reference, confirm_pending, ops_tools
+from yggdrasil.qq import segments as seg
 from yggdrasil.qq.client import QQ
-from yggdrasil.qq.model import Login
+from yggdrasil.qq.model import Login, Message, Sender
+from yggdrasil.settings import Settings
 
 OWNER, BOT = 39001, 10002
 
 
 def _ctx(held: str | None = None) -> RunContext[OpsDeps]:
     """A tool's context in the run of one instruction from the owner; ``held`` is what that run found waiting."""
-    return RunContext(deps=OpsDeps(cast(QQ, None), OWNER, None, held=held), model=TestModel(), usage=RunUsage())
+    deps = OpsDeps(cast(QQ, None), None, OWNER, Settings(), Handles(), "ops", held=held)
+    return RunContext(deps=deps, model=TestModel(), usage=RunUsage())
 
 
 def _offered(ctx: RunContext[OpsDeps]) -> set[str]:
@@ -173,3 +179,47 @@ async def test_only_an_instruction_that_says_so_may_confirm_the_held_call(
     assert "/providers/1" not in other_prompt
     assert "confirm_pending" in confirm_tools
     assert "/providers/1" in confirm_prompt  # the model is shown what it would be confirming
+
+
+@pytest.mark.db
+async def test_the_instruction_is_read_like_a_chat_request(
+    snapshot: Callable[..., runtime.Snapshot], monkeypatch: pytest.MonkeyPatch, recorded: list[IncomingMessage]
+) -> None:
+    """Prod, 2026-12-10: "ops 封禁 @someone 240s" reached the model as "封禁 240s", and a screenshot not at all."""
+    group, member = fresh_group(), 21001
+    snapshot(groups={group: runtime.GroupInfo(group, "g", True, {})}, superusers=frozenset({OWNER}))
+    seen: list[tuple[set[str], str]] = []
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        seen.append(({tool.name for tool in info.function_tools}, prompt_of(messages)))
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"mode": "reply", "text": "好"})])
+
+    def model(task: str, **_: object) -> ResolvedModel:
+        return ResolvedModel(task, streaming_model(respond), {}, UsageLimits(), "test")
+
+    monkeypatch.setattr(ops_agent, "chat_model", model)
+    qq = FakeQQ({"login": Login(BOT, "Yggdrasil"), "react": None}, self_id=BOT)
+    quoted = Message(
+        41, group, Sender(member, "阿明"), 1760000000, [seg.text("看这个"), seg.image("https://x.invalid/a.png")]
+    )
+    said = [
+        seg.mention(BOT),
+        seg.text(" ops 封禁"),
+        seg.mention(member),
+        seg.text(" 240s"),
+        seg.image("https://x.invalid/b.png"),
+    ]
+    async with get_session() as s:
+        s.add(UserAlias(group_id=group, user_id=member, name="阿明"))
+    try:
+        m = incoming(said, group_id=group, user_id=OWNER, self_id=BOT, message_id=42, to_me=True, reply=quoted)
+        await ops_agent.run_ops(qq, m, f"封禁 @{member} 240s")  # the arguments as the trigger cuts them
+    finally:
+        async with get_session() as s:
+            await s.execute(delete(Invocation).where(Invocation.group_id == group))
+            await s.execute(delete(UserAlias).where(UserAlias.group_id == group))
+
+    [(tools, prompt)] = seen
+    assert f"封禁 @阿明({member}) 240s (img#2)" in prompt  # who, by name and number, and the picture sent along
+    assert "看这个[图片] (img#1)" in prompt  # the quoted message with its picture
+    assert tools >= {"view_image", "expand_forward", "read_file", "read_url"}

@@ -14,6 +14,8 @@ from opentelemetry import trace
 from pydantic_ai import Agent
 from pydantic_ai.usage import RunUsage, UsageLimits
 
+from yggdrasil.agent.context import BuiltContext, quoted_message, trigger_message
+from yggdrasil.agent.deps import Handles
 from yggdrasil.agent.media import keep_context_images
 from yggdrasil.agent.schema import OpsReply
 from yggdrasil.bot.state import identity
@@ -30,6 +32,7 @@ from yggdrasil.llm.streaming import drain_events
 from yggdrasil.ops import panel
 from yggdrasil.ops.tools import OpsDeps, QuotedMessage, ops_tools
 from yggdrasil.people import People, resolve
+from yggdrasil.pipeline.prompt import inline_images
 from yggdrasil.prompts import render
 from yggdrasil.qq.client import QQ
 from yggdrasil.qq.model import Incoming, Message
@@ -43,16 +46,39 @@ from yggdrasil.transcript.schema import QQContextDisplay, QQMessage
 Outcome = Literal["done", "reply", "failed"]
 
 
-async def _quoted(incoming: Incoming, self_id: int, bot_name: str) -> QuotedMessage | None:
-    r = incoming.reply
-    if r is None:
-        return None
+async def _read(incoming: Incoming, instruction: str, deps: OpsDeps, nonce: str) -> BuiltContext:
+    """The user turn, read the way a chat request is (``agent.context``): mentions as ``名字(QQ)``, the attachments
+    of the quoted message and of the instruction as handles in ``deps.handles``, all of them in focus so their
+    pictures can be attached. Sets ``deps.quoted``."""
+    bot_name = deps.settings.persona.name
+    trigger, quoted = trigger_message(incoming, deps.self_id), await quoted_message(incoming, deps.self_id)
+    shown = [m for m in (quoted, trigger) if m is not None]
     try:
-        people = await resolve(incoming.group_id, normalize(r.segments).mentions, bot_name=bot_name, self_id=self_id)
+        people = await resolve(
+            incoming.group_id,
+            [u for m in shown for u in normalize(m.segments).mentions],
+            bot_name=bot_name,
+            self_id=deps.self_id,
+            texts=[instruction],
+        )
     except Exception:
         LOGGER.exception("name lookup failed")
-        people = People(bot_name, self_ids=frozenset({self_id}))
-    return QuotedMessage(r.message_id, r.sender.user_id == self_id, normalize(r.segments, people.mention).text)
+        people = People(bot_name, self_ids=frozenset({deps.self_id}))
+    if quoted is not None:
+        text = normalize(quoted.segments, people.mention).text + deps.handles.register(quoted.segments, urls=True)
+        deps.quoted = QuotedMessage(quoted.qq_message_id, quoted.is_self, text)
+    # Without words after the command the whole message is the instruction, as a chat request is.
+    words = people.mentions(instruction).strip() or normalize(trigger.segments, people.mention).text
+    asked = words + deps.handles.register(trigger.segments, urls=True)
+    return BuiltContext(
+        _prompt(asked, deps.quoted, deps.held, nonce),
+        quoted or trigger,
+        trigger,
+        deps.handles,
+        instruction,
+        nonce=nonce,
+        focus=list(deps.handles.items),
+    )
 
 
 def _display(incoming: Incoming) -> QQContextDisplay:
@@ -100,7 +126,9 @@ async def run_ops(qq: QQ, incoming: Incoming, instruction: str) -> Outcome:
 
     started = time.perf_counter()
     ident = await identity(qq)
-    deps = OpsDeps(qq, incoming.user_id, group_id, await _quoted(incoming, ident.self_id, settings.persona.name))
+    deps = OpsDeps(
+        qq, group_id, incoming.user_id, settings, Handles(), "ops", self_id=ident.self_id, bot_nickname=ident.nickname
+    )
     if "确认" in instruction:  # only then may this run carry out the call an earlier one put on hold
         deps.held = await panel.held(incoming.user_id)
     deps.notes = TraceNotes(full=settings.privacy.capture_llm_content, bot=(ident.self_id, settings.persona.name))
@@ -136,7 +164,15 @@ async def run_ops(qq: QQ, incoming: Incoming, instruction: str) -> Outcome:
                 retries=2,
             )
             result = await agent.run(
-                _prompt(instruction, deps.quoted, deps.held, nonce),
+                await inline_images(
+                    await _read(incoming, instruction, deps, nonce),
+                    qq,
+                    group_id,
+                    incoming.user_id,
+                    "ops",
+                    settings.context.inline_images,
+                    deps.notes,
+                ),
                 deps=deps,
                 model_settings=resolved.settings,
                 usage_limits=resolved.limits,

@@ -31,7 +31,7 @@ from yggdrasil.qq.client import QQ, client
 from yggdrasil.qq.model import Incoming
 from yggdrasil.runtime import snapshot
 from yggdrasil.triggers.bots import sent_by_bot
-from yggdrasil.triggers.index import MatchInput, Resolved, current
+from yggdrasil.triggers.index import MatchInput, Resolved, current, with_mentions
 
 __plugin_meta__ = PluginMetadata(
     name="yggdrasil",
@@ -122,6 +122,7 @@ async def dispatch(qq: QQ, incoming: Incoming, state: T_State) -> None:
             to_me=_mentions_me(incoming),
             replied_to_bot=reply is not None and reply.sender.user_id == incoming.self_id,
             role=role,
+            mentions=with_mentions(incoming.segments, incoming.self_id),
         )
     )
     if resolved is None:

@@ -8,9 +8,8 @@ previous state onto a per-user Redis stack that ``undo_last_change`` pops.
 import json
 import re
 import time
-from collections import Counter
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from functools import wraps
 from typing import Any, Literal
 
@@ -26,6 +25,8 @@ from yggdrasil.admin import reviews as reviews_api
 from yggdrasil.admin import routes as routes_api
 from yggdrasil.admin import settings_api
 from yggdrasil.admin import triggers as triggers_api
+from yggdrasil.agent.deps import Deps
+from yggdrasil.agent.tools import tools_for
 from yggdrasil.core.log import LOGGER
 from yggdrasil.core.metrics import TOOL_CALLS, TOOL_DURATION
 from yggdrasil.db.models import (
@@ -42,12 +43,10 @@ from yggdrasil.db.session import get_session
 from yggdrasil.kv import redis_client
 from yggdrasil.ops import panel
 from yggdrasil.people import label, names_in_groups, self_label
-from yggdrasil.qq.client import QQ
 from yggdrasil.qq.model import Protocol, QQError
 from yggdrasil.runtime import snapshot
 from yggdrasil.settings import Settings
 from yggdrasil.tools.errors import ToolError
-from yggdrasil.transcript.notes import TraceNotes
 
 _UNDO_KEEP = 20
 _UNDO_TTL_S = 7 * 86400
@@ -57,20 +56,17 @@ _UNDO_TTL_S = 7 * 86400
 class QuotedMessage:
     qq_message_id: int
     is_self: bool
-    text: str
+    text: str  # as the model reads it: mentions as 名字(QQ), attachments as handles
 
 
 @dataclass
-class OpsDeps:
-    qq: QQ
-    user_id: int
-    group_id: int | None
+class OpsDeps(Deps):
+    """The deps of a chat run (the handles, settings and notes the reading tools work on are the same ones) with
+    what only an ops run has. ``task`` is ``ops``."""
+
     quoted: QuotedMessage | None = None
     # The call that was waiting for this superuser's confirmation when the run began, if the instruction confirms.
     held: str | None = None
-    actions: list[str] = field(default_factory=list)
-    tool_counts: Counter[str] = field(default_factory=Counter)
-    notes: TraceNotes = field(default_factory=TraceNotes)  # for the invocation's transcript
 
     @property
     def actor(self) -> str:
@@ -769,8 +765,13 @@ _WRITE: tuple[Callable[..., Awaitable[str]], ...] = (
 )
 
 
+# What reads the rich content of the instruction and the quoted message by its handle, as in a chat run.
+_READERS = ["view_image", "expand_forward", "read_file", "read_url"]
+
+
 def ops_tools(deps: OpsDeps) -> list[Tool[OpsDeps]]:
     tools: list[Tool[OpsDeps]] = [Tool(fn, takes_ctx=True) for fn in (*_READ, *_WRITE)]
+    tools += tools_for(_READERS)
     if deps.quoted is not None and deps.quoted.is_self and deps.group_id is not None:
         tools.append(Tool(recall_message, takes_ctx=True))
     if deps.held is not None:

@@ -114,24 +114,30 @@ async def _own_segments(group_id: int, qq_message_id: int) -> list[dict[str, Any
         )
 
 
+async def quoted_message(incoming: Incoming, self_id: int) -> TargetMessage | None:
+    """The message ``incoming`` replies to, if any; one of the bot's own with the segments stored when it was sent."""
+    r = incoming.reply
+    if r is None:
+        return None
+    segs = r.segments
+    is_self = r.sender.user_id == self_id
+    if is_self and incoming.group_id is not None:
+        await WRITER.flush()
+        segs = await _own_segments(incoming.group_id, r.message_id) or segs
+    return TargetMessage(
+        qq_message_id=r.message_id,
+        user_id=r.sender.user_id,
+        sender_name=r.sender.name.strip(),
+        text=normalize(segs).text,
+        segments=segs,
+        is_self=is_self,
+        sent_at=datetime.fromtimestamp(r.time).astimezone(),
+    )
+
+
 async def target_message(incoming: Incoming, resolved: Resolved, self_id: int) -> TargetMessage:
-    if resolved.target in ("quoted_or_self", "quoted") and incoming.reply is not None:
-        r = incoming.reply
-        segs = r.segments
-        is_self = r.sender.user_id == self_id
-        if is_self and incoming.group_id is not None:
-            await WRITER.flush()
-            segs = await _own_segments(incoming.group_id, r.message_id) or segs
-        return TargetMessage(
-            qq_message_id=r.message_id,
-            user_id=r.sender.user_id,
-            sender_name=r.sender.name.strip(),
-            text=normalize(segs).text,
-            segments=segs,
-            is_self=is_self,
-            sent_at=datetime.fromtimestamp(r.time).astimezone(),
-        )
-    return trigger_message(incoming, self_id)
+    quoted = await quoted_message(incoming, self_id) if resolved.target in ("quoted_or_self", "quoted") else None
+    return quoted or trigger_message(incoming, self_id)
 
 
 # --- glossary matching -------------------------------------------------------
