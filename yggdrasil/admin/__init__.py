@@ -9,6 +9,7 @@ from fastapi.routing import APIRoute
 from yggdrasil import __version__
 from yggdrasil.admin import (
     admins,
+    bans,
     dashboard,
     events_api,
     feedback,
@@ -42,6 +43,7 @@ _ROUTERS = (
     triggers.router,
     prompts_api.router,
     admins.router,
+    bans.router,
     reviews.router,
     feedback.router,
     events_api.router,

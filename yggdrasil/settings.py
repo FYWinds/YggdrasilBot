@@ -48,6 +48,7 @@ class InteractionSettings(BaseModel):
         description="模型因内容限制拒绝回答时，发一条消息说明原因（提供商给的分类和说明）；关掉则只贴 failure_emoji",
     )
     ratelimited_emoji: str = Field(default="38", description="被限流或排队超时时贴的表情")
+    banned_emoji: str = Field(default="38", description="被封禁的人触发 bot 时贴的表情（默认是敲打）；bot 不做别的回应")
     quote_reply: Literal["always", "when_busy", "never"] = Field(
         default="when_busy",
         description="回复时是否引用触发消息：always 总是；when_busy 触发消息之后群里已有别人发言才引用；never 从不",

@@ -163,6 +163,68 @@ export type BalanceOut = {
 };
 
 /**
+ * BanIn
+ */
+export type BanIn = {
+    /**
+     * User Id
+     *
+     * 被封禁的 QQ 号
+     */
+    user_id: number;
+    /**
+     * Group Id
+     *
+     * 只在这个群封禁；不填是所有群和私聊
+     */
+    group_id?: number | null;
+    /**
+     * Minutes
+     *
+     * 从现在起封禁多少分钟
+     */
+    minutes: number;
+    /**
+     * Reason
+     */
+    reason?: string;
+};
+
+/**
+ * BanOut
+ */
+export type BanOut = {
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * User Id
+     */
+    user_id: number;
+    /**
+     * Group Id
+     */
+    group_id: number | null;
+    /**
+     * Until
+     */
+    until: string;
+    /**
+     * Reason
+     */
+    reason: string;
+    /**
+     * Created By
+     */
+    created_by: string;
+    /**
+     * Created At
+     */
+    created_at: string;
+};
+
+/**
  * BotOut
  */
 export type BotOut = {
@@ -4861,6 +4923,79 @@ export type RemoveAdminResponses = {
 };
 
 export type RemoveAdminResponse = RemoveAdminResponses[keyof RemoveAdminResponses];
+
+export type ListBansData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/bans';
+};
+
+export type ListBansResponses = {
+    /**
+     * Response List Bans
+     *
+     * Successful Response
+     */
+    200: Array<BanOut>;
+};
+
+export type ListBansResponse = ListBansResponses[keyof ListBansResponses];
+
+export type CreateBanData = {
+    body: BanIn;
+    path?: never;
+    query?: never;
+    url: '/bans';
+};
+
+export type CreateBanErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type CreateBanError = CreateBanErrors[keyof CreateBanErrors];
+
+export type CreateBanResponses = {
+    /**
+     * Successful Response
+     */
+    200: BanOut;
+};
+
+export type CreateBanResponse = CreateBanResponses[keyof CreateBanResponses];
+
+export type DeleteBanData = {
+    body?: never;
+    path: {
+        /**
+         * Ban Id
+         */
+        ban_id: number;
+    };
+    query?: never;
+    url: '/bans/{ban_id}';
+};
+
+export type DeleteBanErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DeleteBanError = DeleteBanErrors[keyof DeleteBanErrors];
+
+export type DeleteBanResponses = {
+    /**
+     * Successful Response
+     */
+    200: Ok;
+};
+
+export type DeleteBanResponse = DeleteBanResponses[keyof DeleteBanResponses];
 
 export type ListReviewsData = {
     body?: never;

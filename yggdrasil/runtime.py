@@ -8,6 +8,7 @@ Redis channel reloads its snapshot.
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 import redis.asyncio as aioredis
@@ -18,6 +19,7 @@ from yggdrasil.core.log import LOGGER
 from yggdrasil.crypto import decrypt
 from yggdrasil.db.models import (
     Admin,
+    Ban,
     CommandTrigger,
     EmbedSpace,
     Group,
@@ -118,6 +120,8 @@ class Snapshot:
     admin_emails: frozenset[str] = frozenset()
     embed_space: EmbedSpaceInfo | None = None
     search_providers: tuple[SearchProviderInfo, ...] = ()  # sorted by (priority, id)
+    # (user, group or None for everywhere) → when the ban ends; one that has ended may still be listed.
+    bans: dict[tuple[int, int | None], datetime] = field(default_factory=dict)
     _settings_cache: dict[int | None, Settings] = field(default_factory=dict, repr=False)
 
     def settings(self, group_id: int | None = None) -> Settings:
@@ -131,6 +135,11 @@ class Snapshot:
     def group_enabled(self, group_id: int) -> bool:
         group = self.groups.get(group_id)
         return group is not None and group.enabled
+
+    def banned(self, user_id: int, group_id: int | None) -> bool:
+        """Whether the bot ignores what ``user_id`` asks for in ``group_id`` (None: a private chat) right now."""
+        now = datetime.now(UTC)
+        return any((until := self.bans.get((user_id, scope))) is not None and until > now for scope in {None, group_id})
 
 
 _snapshot = Snapshot()
@@ -213,6 +222,7 @@ async def load() -> Snapshot:
         )
         prompts = dict(prompt_rows.all())
         admins = (await session.scalars(select(Admin))).all()
+        bans = {(b.user_id, b.group_id): b.until for b in await session.scalars(select(Ban))}
         space = await session.scalar(select(EmbedSpace).where(EmbedSpace.active))
 
     superusers = {int(a.value) for a in admins if a.kind == "qq"} | set(APP_CONFIG.bootstrap_superusers)
@@ -231,6 +241,7 @@ async def load() -> Snapshot:
         admin_emails=frozenset(emails),
         embed_space=EmbedSpaceInfo(space.id, space.provider_id, space.model, space.dim) if space else None,
         search_providers=search_providers,
+        bans=bans,
     )
     for fn in _listeners:
         result = fn(_snapshot)

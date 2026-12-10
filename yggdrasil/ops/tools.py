@@ -20,6 +20,7 @@ from pydantic_ai import RunContext, Tool
 from sqlalchemy import func, select
 
 from yggdrasil import events
+from yggdrasil.admin import bans as bans_api
 from yggdrasil.admin import groups as groups_api
 from yggdrasil.admin import reviews as reviews_api
 from yggdrasil.admin import routes as routes_api
@@ -665,6 +666,35 @@ async def qq_api(ctx: RunContext[OpsDeps], action: str, params: dict[str, Any] |
     return _clip(_json(result))
 
 
+@_op("ban_user", write=True)
+async def ban_user(
+    ctx: RunContext[OpsDeps], user_id: int, minutes: int, group_id: int | None = None, reason: str = ""
+) -> str:
+    """封禁一个人：到期之前他触发 bot（指令、@、回复 bot）都不会被理会，只会被贴一个表情；他的消息照常记录。这是
+    bot 自己不理他，和 QQ 群禁言（qq_api）不是一回事。minutes 是从现在起封多少分钟（一小时 60，一天 1440）；group_id
+    不填是所有群和私聊，填了只在那个群。同一个人同一范围再封一次会覆盖原来的时间。超级管理员不能被封。"""
+    ban = await bans_api.create_ban(
+        bans_api.BanIn(user_id=user_id, group_id=group_id, minutes=minutes, reason=reason), ctx.deps.actor
+    )
+    scope = "所有群和私聊" if ban.group_id is None else f"群 {ban.group_id}"
+    return f"已封禁 {user_id}（{scope}），到 {ban.until.astimezone():%m-%d %H:%M} 为止"
+
+
+@_op("unban_user", write=True)
+async def unban_user(ctx: RunContext[OpsDeps], user_id: int, group_id: int | None = None) -> str:
+    """解除一个人的封禁。group_id 不填：他的封禁全部解除；填了只解除那个群的。"""
+    lifted = [
+        ban
+        for ban in await bans_api.list_bans()
+        if ban.user_id == user_id and (group_id is None or ban.group_id == group_id)
+    ]
+    if not lifted:
+        raise ToolError(f"{user_id} 现在没有被封禁")
+    for ban in lifted:
+        await bans_api.delete_ban(ban.id, ctx.deps.actor)
+    return f"已解除 {user_id} 的封禁（{len(lifted)} 条）"
+
+
 @_op("api_reference")
 async def api_reference(ctx: RunContext[OpsDeps], area: str) -> str:
     """控制台某个功能区有哪些接口：调用写法（call）、参数（params）、请求体的字段（body）；名字带 ? 的可以不填，
@@ -734,6 +764,8 @@ _WRITE: tuple[Callable[..., Awaitable[str]], ...] = (
     undo_last_change,
     decide_request,
     api_call,
+    ban_user,
+    unban_user,
 )
 
 

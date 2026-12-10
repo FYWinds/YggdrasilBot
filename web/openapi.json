@@ -1922,6 +1922,115 @@
         "x-confirm": true
       }
     },
+    "/bans": {
+      "get": {
+        "tags": [
+          "bans"
+        ],
+        "summary": "List Bans",
+        "description": "The bans in force, the one that ends last first.",
+        "operationId": "list_bans",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/BanOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Bans"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "bans"
+        ],
+        "summary": "Create Ban",
+        "description": "Ban a member from now on for ``minutes``. A ban he already has in the same scope is replaced.",
+        "operationId": "create_ban",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BanIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BanOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/bans/{ban_id}": {
+      "delete": {
+        "tags": [
+          "bans"
+        ],
+        "summary": "Delete Ban",
+        "description": "Lift a ban before it runs out.",
+        "operationId": "delete_ban",
+        "parameters": [
+          {
+            "name": "ban_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Ban Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/reviews": {
       "get": {
         "tags": [
@@ -4753,6 +4862,98 @@
           "fetched_at"
         ],
         "title": "BalanceOut"
+      },
+      "BanIn": {
+        "properties": {
+          "user_id": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "User Id",
+            "description": "被封禁的 QQ 号"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id",
+            "description": "只在这个群封禁；不填是所有群和私聊"
+          },
+          "minutes": {
+            "type": "integer",
+            "maximum": 5270400.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Minutes",
+            "description": "从现在起封禁多少分钟"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "minutes"
+        ],
+        "title": "BanIn"
+      },
+      "BanOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "user_id": {
+            "type": "integer",
+            "title": "User Id"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Until"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "created_by": {
+            "type": "string",
+            "title": "Created By"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "user_id",
+          "group_id",
+          "until",
+          "reason",
+          "created_by",
+          "created_at"
+        ],
+        "title": "BanOut"
       },
       "BotOut": {
         "properties": {

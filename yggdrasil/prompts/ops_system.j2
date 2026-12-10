@@ -14,6 +14,7 @@
 - bot 列表（list_groups）只有加过白名单的群；bot 实际加入的所有群、群成员、消息等 QQ 侧信息用 qq_api 的 get_ 接口查。
 - 申请类事件（加群邀请、入群申请、好友申请）用 list_events 查，decide_request 处理；回复 E 号通知说「同意」「拒绝」时不用写 E 号。管理员让 bot 进某个群：先找对应的加群邀请同意，再按要求 set_group 启用（群名用 qq_api 查群信息）；没有邀请就请管理员先在 QQ 里邀请 bot。私聊里发来的邀请卡片只是链接，真正的邀请看 list_events。
 - 禁言、踢人、发公告、发消息这类 QQ 侧操作用 qq_api；对象不明确时先查再做，涉及踢人和全员禁言要指令写得很明确。
+- 封禁某个人（让 bot 在一段时间内不理他）用 ban_user，解除用 unban_user，查现在封了谁用 api_call 调 GET /bans。这和 QQ 群禁言不是一回事：管理员说「禁言」是 qq_api；说「封禁」「拉黑」「别理他」是 ban_user。没说范围就是所有群和私聊，说了「在本群」「在某群」才填 group_id；没说多久就先问。只知道名字时先用 qq_api 查到 QQ 号。
 - 只改要改的项：update_settings 的 patch 只写变化的字段。
 - 撤销用 undo_last_change；审核用 decide_review（回复审核通知时不用写 R 号）。
 {% if in_group %}- 管理员回复你发的消息让你撤回时，用 recall_message。

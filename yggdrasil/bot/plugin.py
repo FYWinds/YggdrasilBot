@@ -23,7 +23,8 @@ from yggdrasil.backfill import request_backfill
 from yggdrasil.bot import state as bot_state
 from yggdrasil.bot.inflight import spawn as _spawn
 from yggdrasil.core.log import LOGGER
-from yggdrasil.core.metrics import TRIGGERS_MATCHED
+from yggdrasil.core.metrics import INVOCATIONS, TRIGGERS_MATCHED
+from yggdrasil.delivery.send import react
 from yggdrasil.ingest.writer import WRITER, IncomingMessage
 from yggdrasil.pipeline import ratelimit, recalls
 from yggdrasil.qq.client import QQ, client
@@ -129,6 +130,11 @@ async def dispatch(qq: QQ, incoming: Incoming, state: T_State) -> None:
         LOGGER.info("ignored {} trigger from bot {} in group {}", resolved.handler, incoming.user_id, group_id)
         return
     if not await ratelimit.cooldown(resolved.rule_id, incoming.user_id, resolved.cooldown_s):
+        return
+    if role != "superuser" and snap.banned(incoming.user_id, group_id):
+        LOGGER.info("ignored {} trigger from banned user {} in group {}", resolved.handler, incoming.user_id, group_id)
+        INVOCATIONS.add(1, {"handler": resolved.handler, "outcome": "banned"})
+        await react(qq, group_id, incoming.message_id, snap.settings(group_id).interaction.banned_emoji)
         return
     TRIGGERS_MATCHED.add(1, {"handler": resolved.handler, "scope": scope})
     state[STATE_KEY] = resolved
