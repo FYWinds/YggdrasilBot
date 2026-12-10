@@ -34,6 +34,11 @@ from yggdrasil.settings import Settings
 OWNER, BOT = 39001, 10002
 
 
+@pytest.fixture(autouse=True)
+def _owner(snapshot: Callable[..., runtime.Snapshot]) -> None:
+    snapshot(superusers=frozenset({OWNER}))
+
+
 def _ctx(held: str | None = None) -> RunContext[OpsDeps]:
     """A tool's context in the run of one instruction from the owner; ``held`` is what that run found waiting."""
     deps = OpsDeps(cast(QQ, None), None, OWNER, Settings(), Handles(), "ops", held=held)
@@ -99,7 +104,8 @@ async def test_a_marked_call_runs_only_in_the_run_of_a_later_instruction(provide
     assert waiting is not None
     confirming = _ctx(held=waiting)
     assert "confirm_pending" in _offered(confirming)
-    assert (await confirm_pending(confirming)).startswith(f"已执行 DELETE /providers/{provider}")
+    assert "[失败]" not in await confirm_pending(confirming)
+    assert confirming.deps.actions == [f"已调用 DELETE /providers/{provider}"]
     assert not await _exists(provider)
     assert (await _audited())[-1] == ("provider", "delete")
 
@@ -108,7 +114,7 @@ async def test_a_marked_call_runs_only_in_the_run_of_a_later_instruction(provide
 
 
 async def test_a_call_put_on_hold_after_the_instruction_began_is_not_what_it_confirms() -> None:
-    await panel.hold(OWNER, panel.Call(method="DELETE", path="/providers/1"))
+    await api_call(_ctx(), "DELETE", "/providers/1")  # an earlier instruction: held, since the route is marked
     confirming = _ctx(held=await panel.held(OWNER))
 
     swapped = await api_call(confirming, "POST", "/sandbox/workspaces/destroy-all")  # the model asks for another one
@@ -116,7 +122,8 @@ async def test_a_call_put_on_hold_after_the_instruction_began_is_not_what_it_con
 
     assert swapped.startswith("[待确认]")
     assert confirmed.startswith("[失败]")  # neither ran: no test database was reached
-    assert json.loads(await panel.held(OWNER) or "{}")["path"] == "/sandbox/workspaces/destroy-all"  # still waiting
+    waiting = [item["args"]["path"] for item in json.loads(await panel.held(OWNER) or "[]")]
+    assert waiting == ["/sandbox/workspaces/destroy-all"]  # still waiting
 
 
 async def test_what_the_api_refuses_comes_back_as_a_failure_with_its_reason() -> None:
@@ -166,7 +173,7 @@ async def test_only_an_instruction_that_says_so_may_confirm_the_held_call(
 
     monkeypatch.setattr(ops_agent, "chat_model", model)
     qq = FakeQQ({"login": Login(BOT, "Yggdrasil")}, self_id=BOT)
-    await panel.hold(OWNER, panel.Call(method="DELETE", path="/providers/1"))
+    await api_call(_ctx(), "DELETE", "/providers/1")
     try:
         for words in ("供应商有哪些", "确认"):
             await ops_agent.run_ops(qq, incoming(words, group_id=None, user_id=OWNER, self_id=BOT), words)

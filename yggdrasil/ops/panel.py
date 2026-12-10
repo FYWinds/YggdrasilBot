@@ -2,8 +2,8 @@
 
 Requests go through the admin app itself (``admin.build_api``), so validation, the ``config_audit`` row (actor
 ``qq:<uid>``) and the hot reload are the dashboard's own. A route marked ``admin.common.NEEDS_CONFIRM`` is not run when
-the agent asks for it: the call is held in Redis for ten minutes and runs only once the superuser confirms it in a
-later instruction (``ops.tools.confirm_pending``).
+the agent asks for it: ``ops.tools`` holds the call (``hold``, in Redis for ten minutes) and runs it only once the
+superuser confirms it in a later instruction (``ops.tools.confirm_pending``).
 """
 
 import json
@@ -159,19 +159,18 @@ def _hold_key(user_id: int) -> str:
     return f"ygg:ops:held:{user_id}"
 
 
-async def hold(user_id: int, call: Call) -> None:
-    """Keep ``call`` for this superuser's confirmation, in place of any call held before."""
-    await redis_client().set(_hold_key(user_id), call.model_dump_json(), ex=HOLD_S)
+async def hold(user_id: int, calls: str) -> None:
+    """Keep ``calls`` (what ``ops.tools`` wrote down) for this superuser's confirmation, in place of any held before."""
+    await redis_client().set(_hold_key(user_id), calls, ex=HOLD_S)
 
 
 async def held(user_id: int) -> str | None:
-    """The call waiting for this superuser's confirmation, as stored."""
+    """What waits for this superuser's confirmation, as stored."""
     raw = await redis_client().get(_hold_key(user_id))
     return None if raw is None else str(raw)
 
 
-async def release(user_id: int, stored: str) -> Call:
-    """Take the held call out to run it, if it still is ``stored``; ToolError when it ran, expired or was replaced."""
+async def release(user_id: int, stored: str) -> None:
+    """Take what is held out to run it, if it still is ``stored``; ToolError when it ran, expired or was replaced."""
     if await held(user_id) != stored or not await redis_client().delete(_hold_key(user_id)):
         raise ToolError("等待确认的操作已经执行过、过期了，或者换成了另一个：这次没有执行，要做就请管理员重新说一遍")
-    return Call.model_validate_json(stored)

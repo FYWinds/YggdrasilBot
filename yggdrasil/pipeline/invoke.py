@@ -24,6 +24,7 @@ from yggdrasil.agent.permissions import Role, may_recall, speaker_role
 from yggdrasil.agent.repair import ReplyRepair
 from yggdrasil.agent.schema import BotReply, reply_format
 from yggdrasil.agent.skills import at_hand, draw, skill_names, skills_for
+from yggdrasil.agent.skills import ops as ops_skill
 from yggdrasil.agent.tools import ALL_TOOLS, action_tools, suite_enabled, tool_names, tools_for
 from yggdrasil.agent.tools import sandbox as sandbox_tools
 from yggdrasil.agent.tools.images import check_reply_images, reply_images
@@ -37,6 +38,7 @@ from yggdrasil.llm.errors import describe, refusal
 from yggdrasil.llm.registry import Pinned, ResolvedModel, TaskNotConfigured, chat_model, pins, record_usage
 from yggdrasil.llm.streaming import RUN_STATS, RunStats, drain_events
 from yggdrasil.moderation.guard import Verdict, moderate
+from yggdrasil.ops.tools import OpsDeps
 from yggdrasil.pipeline import ack as ack_mod
 from yggdrasil.pipeline import ratelimit, recalls, record, repeats
 from yggdrasil.pipeline import session as sessions
@@ -276,6 +278,7 @@ class Invocator:
         # A reply to a tldr answer goes on as chat where the route's models can take it (``pipeline.session``):
         # ``switch`` says it does, ``turning`` that this request is the one where it starts to.
         switch = turning = False
+        superuser = self.role == "superuser"
         if session is not None and replied_bot_msg is not None and self.group_id is not None:
             # The answer's agent again (route, instructions, tools), so everything before the new turn is what the
             # provider already has cached.
@@ -283,6 +286,17 @@ class Invocator:
             switch = route != self.handler and (session.switched or pins(route))
             turning = switch and not session.switched
             sandbox_on = self._suite_enabled(self.handler) if turning else session.setup.sandbox
+            # A run that turns to chat has its skills at hand, which the management tools never are.
+            skill_list = (
+                skill_names(self.settings, self.handler, self.group_id) if turning else list(session.setup.skills)
+            )
+        else:
+            session = None
+            route, sandbox_on = self.handler, self._suite_enabled(self.handler)
+            skill_list = skill_names(self.settings, self.handler, self.group_id, superuser=superuser)
+        # What this superuser was asked to confirm, when this request does and the run can carry it out.
+        held = await ops_skill.held(skill_list, self.user_id, self.request_text or self.incoming.text)
+        if session is not None and replied_bot_msg is not None and self.group_id is not None:
             ctx = await build_followup_context(
                 self.incoming,
                 self.settings,
@@ -298,12 +312,11 @@ class Invocator:
                 now=now_text(),
                 recall=bool(recall),
                 workspace=sandbox_on,
+                held=held,
             )
             self.recorder.prior = session.messages
             self.recorder.continued_from = str(session.invocation_id)
         else:
-            session = None
-            route, sandbox_on = self.handler, self._suite_enabled(self.handler)
             ctx = await build_context(
                 self.incoming,
                 self.resolved,
@@ -313,6 +326,7 @@ class Invocator:
                 request_text=self.request_text,
                 workspace=sandbox_on,
                 recall=recall,
+                held=held,
             )
         await self._start_row(self.request_text or ctx.trigger.text)
         tools_cfg = self.settings.tools
@@ -330,7 +344,9 @@ class Invocator:
             return "failed"
 
         mod_text = f"{ctx.request_text or ctx.trigger.text}\n{ctx.target.text if ctx.target is not ctx.trigger else ''}"
-        deps = Deps(
+        # A run that can load the management tools carries what they need; nobody typed ``ops``, so they ask first.
+        managing = ops_skill.ID in skill_list
+        deps = (OpsDeps if managing else Deps)(
             self.qq,
             self.group_id,
             self.user_id,
@@ -347,11 +363,10 @@ class Invocator:
             quoted_text="" if ctx.target is ctx.trigger or ctx.target.is_self else ctx.target.text,
             notes=self.notes,
         )
+        if isinstance(deps, OpsDeps):
+            deps.ask_first, deps.held = True, held
         if self.notes.full:
             self.notes.context = ctx.display
-        skill_list = (
-            session.setup.skills if session and not turning else skill_names(self.settings, self.handler, self.group_id)
-        )
         # Chat offers the tools that make a picture as a skill to load: few requests need them.
         drawing = draw.skill_tools(route, tool_list)
         upfront = [name for name in tool_list if name not in drawing] + added
@@ -725,7 +740,8 @@ class Invocator:
         if (
             any(name not in ALL_TOOLS for name in setup.tools)
             or (setup.sandbox and not self._suite_enabled(self.handler if found.switched else setup.handler))
-            or not set(setup.skills) <= set(skill_names(self.settings, self.handler, self.group_id))
+            or not set(setup.skills)
+            <= set(skill_names(self.settings, self.handler, self.group_id, superuser=self.role == "superuser"))
             or (found.switched and not pins(setup.handler))
         ):
             LOGGER.info("invocation {} used tools this run can't have; starting over", found.invocation_id)

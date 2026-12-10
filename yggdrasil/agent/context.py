@@ -86,6 +86,9 @@ def _ts(dt: datetime | None) -> str:
     return dt.astimezone().strftime("%m-%d %H:%M") if dt else ""
 
 
+HELD_BLOCK = "待确认的操作"  # the name ``prompts/ops_rules`` tells the model to look for
+
+
 def trigger_message(incoming: Incoming, self_id: int) -> TargetMessage:
     return TargetMessage(
         qq_message_id=incoming.message_id,
@@ -262,9 +265,11 @@ async def build_context(
     request_text: str,
     workspace: bool = False,
     recall: bool | None = None,
+    held: str | None = None,
 ) -> BuiltContext:
     """``workspace``: this run has the sandbox suite, so list the group's workspaces (the model picks one).
-    ``recall``: the request replies to one of the bot's messages, and whether the speaker may have it recalled."""
+    ``recall``: the request replies to one of the bot's messages, and whether the speaker may have it recalled.
+    ``held``: the management calls waiting for the requester's confirmation (``agent.skills.ops``)."""
     from yggdrasil.memory import search
 
     handles = Handles()
@@ -398,6 +403,8 @@ async def build_context(
         blocks.add("关注点", f"{request_text}{trigger_suffix}", sender)
     else:
         blocks.add("请求", f"{request_text or trigger.text}{trigger_suffix}", sender)
+    if held is not None:
+        blocks.add(HELD_BLOCK, held)
     if recall is not None:
         blocks.note(render("recall_note", allowed=recall))
     if bare_tldr and recent_ids:
@@ -470,12 +477,13 @@ async def build_followup_context(
     now: str,
     recall: bool,
     workspace: bool = False,
+    held: str | None = None,
 ) -> BuiltContext:
     """The prompt of a reply that continues the conversation of the bot answer it replies to (``pipeline.session``):
     what changed since that run (the time ``now``, what the group said after it), then the request. ``handles`` and
     ``nonce`` are that run's, so the handles and block tags in its messages keep working; the chat is what came after
-    ``#seen_message_id`` (sent since ``since``). ``recall``: whether the speaker may have the answer recalled. Group
-    messages only.
+    ``#seen_message_id`` (sent since ``since``). ``recall``: whether the speaker may have the answer recalled; ``held``
+    as in ``build_context``. Group messages only.
     """
     from yggdrasil.memory import search
 
@@ -537,6 +545,8 @@ async def build_followup_context(
         await _add_workspace_listing(blocks, group_id)
     sender = f' 发送者="{people.who(trigger.user_id, trigger.sender_name)}"'
     blocks.add("请求", f"{request_text or trigger.text}{trigger_suffix}", sender)
+    if held is not None:
+        blocks.add(HELD_BLOCK, held)
     blocks.note(render("recall_note", allowed=recall))
     display = QQContextDisplay(recent=shown, trigger=trigger.snapshot(), blocks=blocks.tags)
     return BuiltContext(

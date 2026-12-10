@@ -1,21 +1,31 @@
-"""Tools of the ops agent. Only superusers ever get them (checked before the agent is built).
+"""The management tools: of the ops agent, and of a superuser's chat run that loads them (``agent.skills.ops``). Only
+superusers ever get them: checked before the agent is built, and again by every call.
 
 Writes go through the dashboard's own handlers, so validation, the ``config_audit`` row (actor
 ``qq:<uid>``) and the hot reload are identical to the dashboard. Each undoable write pushes the
 previous state onto a per-user Redis stack that ``undo_last_change`` pops.
+
+A call that must not run on the model's word alone is held instead (``_hold``): the superuser sees what was asked for
+and it runs once a later message of theirs confirms it (``confirm_pending``). In an ops run those are the dashboard
+routes marked ``admin.common.NEEDS_CONFIRM``; in a chat run (``OpsDeps.ask_first``), where nobody typed ``ops``,
+every call that changes something.
 """
 
+import asyncio
+import inspect
 import json
 import re
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from functools import wraps
-from typing import Any, Literal
+from typing import Any, Literal, get_type_hints
 
 from fastapi import HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter
 from pydantic_ai import RunContext, Tool
+from pydantic_core import to_jsonable_python
 from sqlalchemy import func, select
 
 from yggdrasil import events
@@ -62,15 +72,43 @@ class QuotedMessage:
 @dataclass
 class OpsDeps(Deps):
     """The deps of a chat run (the handles, settings and notes the reading tools work on are the same ones) with
-    what only an ops run has. ``task`` is ``ops``."""
+    what the management tools need. ``task`` is ``ops`` in an ops run."""
 
     quoted: QuotedMessage | None = None
-    # The call that was waiting for this superuser's confirmation when the run began, if the instruction confirms.
+    # What was waiting for this superuser's confirmation when the run began, if the request confirms.
     held: str | None = None
+    ask_first: bool = False  # a chat run: every call that changes something waits for the superuser's 确认
+    waiting: list[dict[str, Any]] = field(default_factory=list)  # the calls this run put on hold
 
     @property
     def actor(self) -> str:
         return f"qq:{self.user_id}"
+
+
+# True while ``confirm_pending`` runs what the superuser confirmed. Per task, so a call the model makes beside
+# ``confirm_pending`` in the same response is still held.
+_CONFIRMED: ContextVar[bool] = ContextVar("ops_confirmed", default=False)
+_HOLDING = asyncio.Lock()
+
+
+def _ask_first(ctx: RunContext[OpsDeps]) -> bool:
+    """Whether a call that changes something has to wait for the superuser's confirmation."""
+    return ctx.deps.ask_first and not _CONFIRMED.get()
+
+
+async def _hold(ctx: RunContext[OpsDeps], tool: str, args: dict[str, Any], what: str) -> str:
+    """Write the call down instead of running it. A run's held calls wait together and replace what waited before."""
+    async with _HOLDING:
+        ctx.deps.waiting.append({"tool": tool, "args": to_jsonable_python(args)})
+        await panel.hold(ctx.deps.user_id, json.dumps(ctx.deps.waiting, ensure_ascii=False))
+    if ctx.deps.ask_first:
+        say, how = "在回答里", "回复你这条回答说「确认」（或者 @ 你说「确认」）"
+    else:
+        say, how = "用 mode=reply ", "发「ops 确认」"
+    return (
+        f"[待确认] {what} 还没有执行：这个操作要管理员本人确认。{say}告诉管理员具体要做什么、会影响什么，"
+        f"请他在 {panel.HOLD_S // 60} 分钟内{how}。不要再调一次，也不要换别的办法去做。"
+    )
 
 
 async def _labeler(
@@ -100,6 +138,11 @@ def _op[**P](name: str, *, write: bool = False) -> Callable[[Callable[P, Awaitab
             ctx.deps.tool_counts[name] += 1
             started, outcome = time.perf_counter(), "ok"
             try:
+                if ctx.deps.user_id not in snapshot().superusers:
+                    raise ToolError("只有超级管理员能用管理工具")
+                if write and _ask_first(ctx):
+                    asked = inspect.signature(fn).bind(*args, **kwargs).arguments
+                    return await _hold(ctx, name, dict(list(asked.items())[1:]), name)
                 result = await fn(*args, **kwargs)
                 if write:
                     ctx.deps.actions.append(result)
@@ -654,6 +697,8 @@ async def qq_api(ctx: RunContext[OpsDeps], action: str, params: dict[str, Any] |
     qq = ctx.deps.qq
     write = qq_gate(qq.protocol, action, snapshot().settings(None).ops.qq_write_actions)
     params = params or {}
+    if write and _ask_first(ctx):
+        return await _hold(ctx, "qq_api", {"action": action, "params": params}, action)
     result = await qq.call(action, params)
     if write:
         async with get_session() as s:
@@ -713,12 +758,9 @@ async def api_call(
     path 照 api_reference 给的 call 写，路径里的 {参数} 换成值；query 是查询参数，body 是请求体。要确认的接口不会
     马上执行：返回以 [待确认] 开头时，按它说的做。"""
     call = panel.parse(method, path, query, body)
-    if panel.needs_confirm(call):
-        await panel.hold(ctx.deps.user_id, call)
-        return (
-            f"[待确认] {call} 还没有执行：这个操作要管理员本人确认。用 mode=reply 告诉管理员具体要做什么、会影响什么，"
-            f"请他在 {panel.HOLD_S // 60} 分钟内发「ops 确认」。不要再调一次，也不要换别的办法去做。"
-        )
+    marked = panel.needs_confirm(call)
+    if not _CONFIRMED.get() and (marked or (ctx.deps.ask_first and call.method != "GET")):
+        return await _hold(ctx, "api_call", call.model_dump(exclude_none=True), str(call))
     text = _clip(await panel.send(call, ctx.deps.actor))
     if call.method != "GET":
         ctx.deps.actions.append(f"已调用 {call}")
@@ -727,13 +769,21 @@ async def api_call(
 
 @_op("confirm_pending")
 async def confirm_pending(ctx: RunContext[OpsDeps]) -> str:
-    """执行「待确认的操作」里的那一个。只在管理员这条指令是在确认它时调用；他说取消、或者在说别的事，就不要调。"""
+    """执行「待确认的操作」里的全部操作。只在管理员这条消息是在确认它时调用；他说取消、或者在说别的事，就不要调。"""
     if ctx.deps.held is None:
         raise ToolError("没有等待确认的操作")
-    call = await panel.release(ctx.deps.user_id, ctx.deps.held)
-    text = _clip(await panel.send(call, ctx.deps.actor))
-    ctx.deps.actions.append(f"已执行 {call}")
-    return f"已执行 {call}：{text}"
+    await panel.release(ctx.deps.user_id, ctx.deps.held)
+    done: list[str] = []
+    token = _CONFIRMED.set(True)
+    try:
+        for item in json.loads(ctx.deps.held):
+            fn = _HOLDABLE[item["tool"]]
+            hints = get_type_hints(fn)
+            args = {key: TypeAdapter(hints[key]).validate_python(value) for key, value in item["args"].items()}
+            done.append(f"{item['tool']}：{await fn(ctx, **args)}")
+    finally:
+        _CONFIRMED.reset(token)
+    return "已确认，执行结果：\n" + "\n".join(done)
 
 
 _READ: tuple[Callable[..., Awaitable[str]], ...] = (
@@ -763,6 +813,7 @@ _WRITE: tuple[Callable[..., Awaitable[str]], ...] = (
     ban_user,
     unban_user,
 )
+_HOLDABLE: dict[str, Callable[..., Awaitable[str]]] = {fn.__name__: fn for fn in (qq_api, *_WRITE)}
 
 
 # What reads the rich content of the instruction and the quoted message by its handle, as in a chat run.
@@ -777,3 +828,9 @@ def ops_tools(deps: OpsDeps) -> list[Tool[OpsDeps]]:
     if deps.held is not None:
         tools.append(Tool(confirm_pending, takes_ctx=True))
     return tools
+
+
+def chat_tools() -> list[Tool[OpsDeps]]:
+    """The tools a superuser's chat run loads (``agent.skills.ops``). It reads attachments and recalls its messages
+    with the chat tools; ``confirm_pending`` is always there, and does nothing unless the run began with calls held."""
+    return [Tool(fn, takes_ctx=True) for fn in (*_READ, *_WRITE, confirm_pending)]

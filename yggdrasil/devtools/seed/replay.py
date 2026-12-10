@@ -152,9 +152,15 @@ async def _prompt(run: Run, chat: Chat | None, trigger: Message | None, notes: T
             now=now,
             where=where,
             in_group=run.group_id is not None,
-            protocol="milky",
             nonce=nonce,
-            api_areas=panel.areas(),
+            rules=render(
+                "ops_rules",
+                chat=False,
+                in_group=run.group_id is not None,
+                protocol="milky",
+                nonce=nonce,
+                api_areas=panel.areas(),
+            ),
         )
         return instructions, f'<请求-{nonce} 发送者="{who}">\n{text}\n</请求-{nonce}>'
     settings = Settings()

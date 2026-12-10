@@ -7,10 +7,11 @@ reports included) get any. A reply that continues an answer rebuilds the skills 
 (``pipeline.session``), so what it loaded stays usable.
 
 One more bundle is loaded the same way and needs no entry in ``tools.skills``, because ``tools.enabled`` already turns
-its tools on: ``draw``, the ``render_*`` / ``generate_image`` tools of a chat run.
+its tools on: ``draw``, the ``render_*`` / ``generate_image`` tools of a chat run. And one goes by who asks, not by the
+group: ``ops``, the management tools, in a superuser's runs.
 
 A run that cannot load anything has its skills at hand from the start instead (``at_hand``): a chat request that
-goes on from a tldr answer, whose earlier requests offered no ``load_capability``.
+goes on from a tldr answer, whose earlier requests offered no ``load_capability``. ``ops`` is never at hand.
 """
 
 from collections.abc import Callable
@@ -20,7 +21,7 @@ from pydantic_ai import Tool
 from pydantic_ai.capabilities import AbstractCapability
 
 from yggdrasil.agent.deps import Deps
-from yggdrasil.agent.skills import draw, memory, qq
+from yggdrasil.agent.skills import draw, memory, ops, qq
 from yggdrasil.settings import Settings
 
 
@@ -36,16 +37,18 @@ SKILLS: dict[str, Skill] = {
 }
 
 
-def skill_names(settings: Settings, handler: str, group_id: int | None) -> list[str]:
-    """The skills this run may load: the ones in ``tools.skills`` the catalog knows, in group chat runs only."""
+def skill_names(settings: Settings, handler: str, group_id: int | None, *, superuser: bool = False) -> list[str]:
+    """The skills this run may load: the ones in ``tools.skills`` the catalog knows, in group chat runs only; and
+    ``ops`` when a ``superuser`` asks."""
     if handler != "chat" or group_id is None:
         return []
-    return [name for name in dict.fromkeys(settings.tools.skills) if name in SKILLS]
+    names = [name for name in dict.fromkeys(settings.tools.skills) if name in SKILLS]
+    return [*names, ops.ID] if superuser else names
 
 
 def skills_for(names: list[str], drawing: list[str] | None = None) -> list[AbstractCapability[Deps]]:
     """The named skills, built for one run; ``drawing`` (``draw.skill_tools``) adds the draw skill with those tools."""
-    built = [SKILLS[name].capability() for name in names]
+    built = [ops.capability() if name == ops.ID else SKILLS[name].capability() for name in names]
     return [*built, draw.capability(drawing)] if drawing else built
 
 

@@ -126,7 +126,7 @@ async def cleanup() -> AsyncIterator[None]:
 
 @pytest.mark.db
 async def test_the_superuser_bans_and_unbans_in_one_call_each(snapshot: Callable[..., Snapshot], cleanup: None) -> None:
-    snapshot(groups={GROUP: GroupInfo(GROUP, "g", True, {})}, superusers=frozenset({OWNER}))
+    snapshot(groups={GROUP: GroupInfo(GROUP, "g", True, {})}, superusers=frozenset({OWNER, OPERATOR}))
     ctx = _ctx()
 
     assert (await ban_user(ctx, MEMBER, 1440, reason="刷屏")).startswith(f"已封禁 {MEMBER}（所有群和私聊）")
