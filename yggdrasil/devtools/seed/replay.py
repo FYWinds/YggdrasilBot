@@ -30,6 +30,7 @@ from yggdrasil.devtools.seed.scenarios import SAFE, MsgId, Run, Turn, verdict_re
 from yggdrasil.devtools.seed.tools import CHAT_TOOLS, OPS_TOOLS, SeedDeps
 from yggdrasil.memory import search
 from yggdrasil.memory.search import MessageView
+from yggdrasil.ops import panel
 from yggdrasil.people import self_label
 from yggdrasil.prompts import render
 from yggdrasil.qq import model as qq
@@ -147,7 +148,13 @@ async def _prompt(run: Run, chat: Chat | None, trigger: Message | None, notes: T
             asker = QQMessage(user_id=run.user_id, sender_name=MEMBERS[run.user_id], segments=[text_segment(text)])
         notes.context = QQContextDisplay(trigger=asker, blocks=["请求"])
         instructions = render(
-            "ops_system", now=now, where=where, in_group=run.group_id is not None, protocol="milky", nonce=nonce
+            "ops_system",
+            now=now,
+            where=where,
+            in_group=run.group_id is not None,
+            protocol="milky",
+            nonce=nonce,
+            api_areas=panel.areas(),
         )
         return instructions, f'<请求-{nonce} 发送者="{who}">\n{text}\n</请求-{nonce}>'
     settings = Settings()

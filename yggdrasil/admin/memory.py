@@ -9,7 +9,7 @@ from sqlalchemy import ColumnElement, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from yggdrasil.admin.auth import Actor
-from yggdrasil.admin.common import Ok, Page, change, conflict, not_found
+from yggdrasil.admin.common import NEEDS_CONFIRM, Ok, Page, change, conflict, not_found
 from yggdrasil.db.models import (
     DailyDigest,
     GlossaryTerm,
@@ -161,7 +161,7 @@ class ArchiveSmallOut(BaseModel):
     archived: int
 
 
-@router.post("/topics/archive-small")
+@router.post("/topics/archive-small", openapi_extra=NEEDS_CONFIRM)
 async def archive_small_topics(body: GroupIn, actor: Actor) -> ArchiveSmallOut:
     """Apply the group's current archive thresholds (size and curation weight) to its finished topics."""
     async with change(actor, "topic", "archive_small", body.group_id) as c:
@@ -174,7 +174,7 @@ class CloseOpenOut(BaseModel):
     closed: int
 
 
-@router.post("/topics/close-open")
+@router.post("/topics/close-open", openapi_extra=NEEDS_CONFIRM)
 async def close_open_topics(body: GroupIn, actor: Actor) -> CloseOpenOut:
     """End every open topic of the group now."""
     async with change(actor, "topic", "close_open", body.group_id) as c:
@@ -463,7 +463,7 @@ async def get_profile(group_id: int, user_id: int) -> ProfileDetail:
     return ProfileDetail(**_profile_out(p).model_dump(), facts=fact_items)
 
 
-@router.delete("/profiles/{group_id}/{user_id}")
+@router.delete("/profiles/{group_id}/{user_id}", openapi_extra=NEEDS_CONFIRM)
 async def delete_profile(group_id: int, user_id: int, actor: Actor) -> Ok:
     async with change(actor, "profile", "delete", f"{group_id}:{user_id}") as c:
         p = await c.session.get(UserProfile, (group_id, user_id))

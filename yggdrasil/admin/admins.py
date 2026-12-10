@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from yggdrasil.admin.auth import Actor
-from yggdrasil.admin.common import Ok, change, conflict, not_found
+from yggdrasil.admin.common import NEEDS_CONFIRM, Ok, change, conflict, not_found
 from yggdrasil.config import APP_CONFIG
 from yggdrasil.db.models import Admin
 from yggdrasil.db.session import get_session
@@ -63,7 +63,7 @@ async def list_admins() -> list[AdminOut]:
     return out
 
 
-@router.post("")
+@router.post("", openapi_extra=NEEDS_CONFIRM)
 async def add_admin(body: AdminIn, actor: Actor) -> AdminOut:
     try:
         async with change(actor, "admin", "add", f"{body.kind}:{body.value}") as c:
@@ -76,7 +76,7 @@ async def add_admin(body: AdminIn, actor: Actor) -> AdminOut:
     return AdminOut(kind=body.kind, value=a.value, note=a.note, created_at=a.created_at, bootstrap=False)
 
 
-@router.delete("/{kind}/{value}")
+@router.delete("/{kind}/{value}", openapi_extra=NEEDS_CONFIRM)
 async def remove_admin(kind: AdminKind, value: str, actor: Actor) -> Ok:
     value = value.strip().lower() if kind == "email" else value.strip()
     if kind == "email" and value == actor:

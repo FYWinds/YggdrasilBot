@@ -9,7 +9,7 @@ from pydantic import BaseModel
 
 from yggdrasil.admin import transcripts
 from yggdrasil.admin.auth import Actor
-from yggdrasil.admin.common import Ok, Page, change, not_found, unavailable
+from yggdrasil.admin.common import NEEDS_CONFIRM, Ok, Page, change, not_found, unavailable
 from yggdrasil.sandbox import WorkspaceInfo, WorkspaceManager, archive, manager
 from yggdrasil.sandbox.job_model import STATUS_TEXT, Job, JobEvent
 from yggdrasil.sandbox.jobs import runner
@@ -183,7 +183,7 @@ async def list_workspaces() -> Page[WorkspaceOut]:
     return Page[WorkspaceOut](items=[_out(w) for w in items], total=len(items))
 
 
-@router.delete("/workspaces/{group_id}/{name}")
+@router.delete("/workspaces/{group_id}/{name}", openapi_extra=NEEDS_CONFIRM)
 async def destroy_workspace(group_id: int, name: str, actor: Actor) -> Ok:
     """Destroy one workspace now (its files, links and record), even while an invocation or job is using it."""
     mgr = _manager()
@@ -193,7 +193,7 @@ async def destroy_workspace(group_id: int, name: str, actor: Actor) -> Ok:
     return Ok()
 
 
-@router.post("/workspaces/destroy-all")
+@router.post("/workspaces/destroy-all", openapi_extra=NEEDS_CONFIRM)
 async def destroy_all_workspaces(actor: Actor) -> DestroyedOut:
     mgr = _manager()
     async with change(actor, "sandbox", "destroy_all") as c:

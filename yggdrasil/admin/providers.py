@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from yggdrasil.admin.auth import Actor
-from yggdrasil.admin.common import Ok, change, conflict, not_found, unavailable, unprocessable
+from yggdrasil.admin.common import NEEDS_CONFIRM, Ok, change, conflict, not_found, unavailable, unprocessable
 from yggdrasil.config import APP_CONFIG
 from yggdrasil.crypto import decrypt, encrypt, mask
 from yggdrasil.db.models import Provider
@@ -150,7 +150,7 @@ async def update_provider(provider_id: int, body: ProviderIn, actor: Actor) -> P
     return _out(p)
 
 
-@router.delete("/{provider_id}")
+@router.delete("/{provider_id}", openapi_extra=NEEDS_CONFIRM)
 async def delete_provider(provider_id: int, actor: Actor) -> Ok:
     try:
         async with change(actor, "provider", "delete", provider_id) as c:

@@ -19,6 +19,11 @@ class Page[T](BaseModel):
     total: int
 
 
+# On a route (``openapi_extra=NEEDS_CONFIRM``): hard to take back, or costly. The API itself runs it as asked; a caller
+# acting for someone (the ops agent, ``ops.panel``) holds the call until that person has confirmed it.
+NEEDS_CONFIRM: dict[str, Any] = {"x-confirm": True}
+
+
 class Ok(BaseModel):
     ok: bool = True
 

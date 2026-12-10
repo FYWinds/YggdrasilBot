@@ -205,7 +205,8 @@
               }
             }
           }
-        }
+        },
+        "x-confirm": true
       }
     },
     "/providers/{provider_id}/test": {
@@ -540,7 +541,8 @@
               }
             }
           }
-        }
+        },
+        "x-confirm": true
       }
     },
     "/search-providers/{provider_id}/test": {
@@ -753,7 +755,8 @@
               }
             }
           }
-        }
+        },
+        "x-confirm": true
       }
     },
     "/embed-spaces": {
@@ -818,7 +821,8 @@
               }
             }
           }
-        }
+        },
+        "x-confirm": true
       }
     },
     "/embed-spaces/{space_id}/reembed": {
@@ -861,7 +865,8 @@
               }
             }
           }
-        }
+        },
+        "x-confirm": true
       }
     },
     "/settings/schema": {
@@ -1101,7 +1106,8 @@
               }
             }
           }
-        }
+        },
+        "x-confirm": true
       },
       "delete": {
         "tags": [
@@ -1121,7 +1127,8 @@
               }
             }
           }
-        }
+        },
+        "x-confirm": true
       }
     },
     "/qq/milky/token": {
@@ -1143,7 +1150,8 @@
               }
             }
           }
-        }
+        },
+        "x-confirm": true
       }
     },
     "/groups": {
@@ -1260,7 +1268,8 @@
               }
             }
           }
-        }
+        },
+        "x-confirm": true
       }
     },
     "/groups/{group_id}/backfill": {
@@ -1692,7 +1701,8 @@
               }
             }
           }
-        }
+        },
+        "x-confirm": true
       }
     },
     "/prompts/{key}/reset": {
@@ -1735,7 +1745,8 @@
               }
             }
           }
-        }
+        },
+        "x-confirm": true
       }
     },
     "/prompts/{key}/preview": {
@@ -1851,7 +1862,8 @@
               }
             }
           }
-        }
+        },
+        "x-confirm": true
       }
     },
     "/admins/{kind}/{value}": {
@@ -1906,7 +1918,8 @@
               }
             }
           }
-        }
+        },
+        "x-confirm": true
       }
     },
     "/reviews": {
@@ -2752,7 +2765,8 @@
               }
             }
           }
-        }
+        },
+        "x-confirm": true
       }
     },
     "/memory/topics/close-open": {
@@ -2794,7 +2808,8 @@
               }
             }
           }
-        }
+        },
+        "x-confirm": true
       }
     },
     "/memory/digests": {
@@ -3325,7 +3340,8 @@
               }
             }
           }
-        }
+        },
+        "x-confirm": true
       }
     },
     "/memory/profiles/{group_id}/{user_id}/facts/{fact_id}": {
@@ -4150,7 +4166,8 @@
               }
             }
           }
-        }
+        },
+        "x-confirm": true
       }
     },
     "/sandbox/workspaces/destroy-all": {
@@ -4171,7 +4188,8 @@
               }
             }
           }
-        }
+        },
+        "x-confirm": true
       }
     },
     "/sandbox/jobs": {

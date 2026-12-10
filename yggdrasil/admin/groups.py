@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from yggdrasil.admin.auth import Actor
-from yggdrasil.admin.common import Ok, change, conflict, not_found, unavailable
+from yggdrasil.admin.common import NEEDS_CONFIRM, Ok, change, conflict, not_found, unavailable
 from yggdrasil.admin.settings_api import global_doc, validate_doc
 from yggdrasil.db.models import Group
 from yggdrasil.db.session import get_session
@@ -70,7 +70,7 @@ async def upsert_group(group_id: int, body: GroupIn, actor: Actor) -> GroupOut:
     return _out(g)
 
 
-@router.delete("/{group_id}")
+@router.delete("/{group_id}", openapi_extra=NEEDS_CONFIRM)
 async def delete_group(group_id: int, actor: Actor) -> Ok:
     async with change(actor, "group", "delete", group_id) as c:
         g = await c.session.get(Group, group_id)

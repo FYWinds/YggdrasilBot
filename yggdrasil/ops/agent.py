@@ -27,6 +27,7 @@ from yggdrasil.ingest.normalize import normalize
 from yggdrasil.llm.errors import describe
 from yggdrasil.llm.registry import TaskNotConfigured, chat_model, record_usage
 from yggdrasil.llm.streaming import drain_events
+from yggdrasil.ops import panel
 from yggdrasil.ops.tools import OpsDeps, QuotedMessage, ops_tools
 from yggdrasil.people import People, resolve
 from yggdrasil.prompts import render
@@ -71,13 +72,15 @@ def _display(incoming: Incoming) -> QQContextDisplay:
     return QQContextDisplay(trigger=snapshot_of(incoming), quoted=quoted, blocks=blocks)
 
 
-def _prompt(instruction: str, quoted: QuotedMessage | None, nonce: str) -> str:
+def _prompt(instruction: str, quoted: QuotedMessage | None, held: str | None, nonce: str) -> str:
     def block(tag: str, body: str) -> str:
         return f"<{tag}-{nonce}>\n{body.replace(nonce, '*' * len(nonce))}\n</{tag}-{nonce}>"
 
     parts = []
     if quoted is not None:
         parts.append(block("被引用的消息", ("（你自己发的）" if quoted.is_self else "") + quoted.text))
+    if held is not None:
+        parts.append(block("待确认的操作", held))
     parts.append(block("指令", instruction.strip()))
     return "\n\n".join(parts)
 
@@ -98,6 +101,8 @@ async def run_ops(qq: QQ, incoming: Incoming, instruction: str) -> Outcome:
     started = time.perf_counter()
     ident = await identity(qq)
     deps = OpsDeps(qq, incoming.user_id, group_id, await _quoted(incoming, ident.self_id, settings.persona.name))
+    if "确认" in instruction:  # only then may this run carry out the call an earlier one put on hold
+        deps.held = await panel.held(incoming.user_id)
     deps.notes = TraceNotes(full=settings.privacy.capture_llm_content, bot=(ident.self_id, settings.persona.name))
     if deps.notes.full:
         deps.notes.context = _display(incoming)
@@ -123,6 +128,7 @@ async def run_ops(qq: QQ, incoming: Incoming, instruction: str) -> Outcome:
                     in_group=group_id is not None,
                     protocol=qq.protocol,
                     nonce=nonce,
+                    api_areas=panel.areas(),
                 ),
                 tools=ops_tools(deps),
                 name="ops",
@@ -130,7 +136,7 @@ async def run_ops(qq: QQ, incoming: Incoming, instruction: str) -> Outcome:
                 retries=2,
             )
             result = await agent.run(
-                _prompt(instruction, deps.quoted, nonce),
+                _prompt(instruction, deps.quoted, deps.held, nonce),
                 deps=deps,
                 model_settings=resolved.settings,
                 usage_limits=resolved.limits,

@@ -39,6 +39,7 @@ from yggdrasil.db.models import (
 )
 from yggdrasil.db.session import get_session
 from yggdrasil.kv import redis_client
+from yggdrasil.ops import panel
 from yggdrasil.people import label, names_in_groups, self_label
 from yggdrasil.qq.client import QQ
 from yggdrasil.qq.model import Protocol, QQError
@@ -64,6 +65,8 @@ class OpsDeps:
     user_id: int
     group_id: int | None
     quoted: QuotedMessage | None = None
+    # The call that was waiting for this superuser's confirmation when the run began, if the instruction confirms.
+    held: str | None = None
     actions: list[str] = field(default_factory=list)
     tool_counts: Counter[str] = field(default_factory=Counter)
     notes: TraceNotes = field(default_factory=TraceNotes)  # for the invocation's transcript
@@ -139,6 +142,12 @@ def _detail(detail: Any) -> str:
 
 def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, default=str)
+
+
+def _clip(text: str) -> str:
+    if len(text) > _MAX_CHARS:
+        return text[:_MAX_CHARS] + f"…（已截断，共 {len(text)} 字符；需要的话换更精确的接口或参数）"
+    return text
 
 
 # --- undo stack ----------------------------------------------------------------
@@ -622,7 +631,7 @@ _QQ_NEVER: dict[Protocol, frozenset[str]] = {
 }
 # Getters that hand out login secrets (either protocol).
 _QQ_SECRET = re.compile(r"cookie|csrf|credential|clientkey|rkey|token|password", re.IGNORECASE)
-_QQ_MAX_CHARS = 8000
+_MAX_CHARS = 8000  # of one answer of the QQ endpoint or the dashboard's API
 
 
 def qq_gate(protocol: Protocol, action: str, write_allowed: list[str]) -> bool:
@@ -653,10 +662,52 @@ async def qq_api(ctx: RunContext[OpsDeps], action: str, params: dict[str, Any] |
         async with get_session() as s:
             s.add(ConfigAudit(actor=ctx.deps.actor, entity="qq", entity_id=action, action="call", detail=params))
         ctx.deps.actions.append(f"已调用 {action}")
-    text = _json(result)
-    if len(text) > _QQ_MAX_CHARS:
-        text = text[:_QQ_MAX_CHARS] + f"…（已截断，共 {len(text)} 字符；需要的话换更精确的接口或参数）"
+    return _clip(_json(result))
+
+
+@_op("api_reference")
+async def api_reference(ctx: RunContext[OpsDeps], area: str) -> str:
+    """控制台某个功能区有哪些接口：调用写法（call）、参数（params）、请求体的字段（body）；名字带 ? 的可以不填，
+    confirm 为 true 的要管理员确认后才执行。功能区的名字见系统提示。"""
+    found = panel.reference(area.strip().strip("/"))
+    if not found:
+        raise ToolError(f"没有 {area} 这个功能区，可选：{'、'.join(panel.areas())}")
+    return _json(found)
+
+
+@_op("api_call")
+async def api_call(
+    ctx: RunContext[OpsDeps],
+    method: str,
+    path: str,
+    query: dict[str, Any] | None = None,
+    body: dict[str, Any] | None = None,
+) -> str:
+    """调用控制台的一个接口，效果和在控制台上操作一样；修改会记入审计，但不能用 undo_last_change 撤销。method 和
+    path 照 api_reference 给的 call 写，路径里的 {参数} 换成值；query 是查询参数，body 是请求体。要确认的接口不会
+    马上执行：返回以 [待确认] 开头时，按它说的做。"""
+    call = panel.parse(method, path, query, body)
+    if panel.needs_confirm(call):
+        await panel.hold(ctx.deps.user_id, call)
+        return (
+            f"[待确认] {call} 还没有执行：这个操作要管理员本人确认。用 mode=reply 告诉管理员具体要做什么、会影响什么，"
+            f"请他在 {panel.HOLD_S // 60} 分钟内发「ops 确认」。不要再调一次，也不要换别的办法去做。"
+        )
+    text = _clip(await panel.send(call, ctx.deps.actor))
+    if call.method != "GET":
+        ctx.deps.actions.append(f"已调用 {call}")
     return text
+
+
+@_op("confirm_pending")
+async def confirm_pending(ctx: RunContext[OpsDeps]) -> str:
+    """执行「待确认的操作」里的那一个。只在管理员这条指令是在确认它时调用；他说取消、或者在说别的事，就不要调。"""
+    if ctx.deps.held is None:
+        raise ToolError("没有等待确认的操作")
+    call = await panel.release(ctx.deps.user_id, ctx.deps.held)
+    text = _clip(await panel.send(call, ctx.deps.actor))
+    ctx.deps.actions.append(f"已执行 {call}")
+    return f"已执行 {call}：{text}"
 
 
 _READ: tuple[Callable[..., Awaitable[str]], ...] = (
@@ -670,6 +721,7 @@ _READ: tuple[Callable[..., Awaitable[str]], ...] = (
     recent_invocations,
     qq_api,
     list_events,
+    api_reference,
 )
 _WRITE: tuple[Callable[..., Awaitable[str]], ...] = (
     update_settings,
@@ -681,6 +733,7 @@ _WRITE: tuple[Callable[..., Awaitable[str]], ...] = (
     set_route,
     undo_last_change,
     decide_request,
+    api_call,
 )
 
 
@@ -688,4 +741,6 @@ def ops_tools(deps: OpsDeps) -> list[Tool[OpsDeps]]:
     tools: list[Tool[OpsDeps]] = [Tool(fn, takes_ctx=True) for fn in (*_READ, *_WRITE)]
     if deps.quoted is not None and deps.quoted.is_self and deps.group_id is not None:
         tools.append(Tool(recall_message, takes_ctx=True))
+    if deps.held is not None:
+        tools.append(Tool(confirm_pending, takes_ctx=True))
     return tools

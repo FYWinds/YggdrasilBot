@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from yggdrasil.admin.auth import Actor
-from yggdrasil.admin.common import Ok, change, not_found, unavailable, unprocessable
+from yggdrasil.admin.common import NEEDS_CONFIRM, Ok, change, not_found, unavailable, unprocessable
 from yggdrasil.db.base import EMBED_DIM
 from yggdrasil.db.models import EmbedSpace, Provider, TaskRoute
 from yggdrasil.db.session import get_session
@@ -131,7 +131,7 @@ async def upsert_route(task: str, body: RouteIn, actor: Actor) -> TaskRouteRow:
     return TaskRouteRow(task=task, route=_route_out(r))
 
 
-@router.delete("/routes/{task}")
+@router.delete("/routes/{task}", openapi_extra=NEEDS_CONFIRM)
 async def delete_route(task: str, actor: Actor) -> Ok:
     _check_task(task)
     async with change(actor, "route", "delete", task) as c:
@@ -196,7 +196,7 @@ async def _kick_reembed(space_id: int) -> None:
         raise unavailable(f"重嵌入任务入队失败: {e}") from e
 
 
-@router.post("/embed-spaces")
+@router.post("/embed-spaces", openapi_extra=NEEDS_CONFIRM)
 async def create_embed_space(body: EmbedSpaceIn, actor: Actor) -> EmbedSpaceOut:
     """Create a (not yet active) space and enqueue re-embedding of all memory into it."""
     async with change(actor, "embed_space", "create") as c:
@@ -222,7 +222,7 @@ async def create_embed_space(body: EmbedSpaceIn, actor: Actor) -> EmbedSpaceOut:
     )
 
 
-@router.post("/embed-spaces/{space_id}/reembed")
+@router.post("/embed-spaces/{space_id}/reembed", openapi_extra=NEEDS_CONFIRM)
 async def reembed_embed_space(space_id: int, actor: Actor) -> Ok:
     """Re-enqueue re-embedding (e.g. after the worker was down when the space was created)."""
     async with change(actor, "embed_space", "reembed", space_id) as c:
