@@ -149,6 +149,15 @@ _automata: dict[int, tuple[float, Any]] = {}
 _GLOSSARY_TTL = 300
 
 
+def _invalidate_glossary(group_id: int) -> None:
+    _automata.pop(group_id, None)
+
+
+from yggdrasil.memory.mutations import on_glossary_change as _on_glossary_change
+
+_on_glossary_change(_invalidate_glossary)
+
+
 async def _glossary_hits(group_id: int, texts: list[str]) -> list[Any]:
     from yggdrasil.memory.search import glossary_terms
 

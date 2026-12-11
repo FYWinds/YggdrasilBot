@@ -187,7 +187,7 @@ async def list_workspaces() -> Page[WorkspaceOut]:
 async def destroy_workspace(group_id: int, name: str, actor: Actor) -> Ok:
     """Destroy one workspace now (its files, links and record), even while an invocation or job is using it."""
     mgr = _manager()
-    async with change(actor, "sandbox", "destroy", f"{group_id}/{name}"):
+    async with change(actor, "sandbox", "destroy", f"{group_id}/{name}", reload=False):
         if not await mgr.destroy(group_id, name, reason=f"admin {actor}"):
             raise not_found("工作区")
     return Ok()
@@ -196,7 +196,7 @@ async def destroy_workspace(group_id: int, name: str, actor: Actor) -> Ok:
 @router.post("/workspaces/destroy-all", openapi_extra=NEEDS_CONFIRM)
 async def destroy_all_workspaces(actor: Actor) -> DestroyedOut:
     mgr = _manager()
-    async with change(actor, "sandbox", "destroy_all") as c:
+    async with change(actor, "sandbox", "destroy_all", reload=False) as c:
         n = await mgr.destroy_all(reason=f"admin {actor}")
         c.detail = {"destroyed": n}
     return DestroyedOut(destroyed=n)
@@ -306,7 +306,7 @@ async def cancel_job(job_id: str, actor: Actor) -> JobOut:
     r = runner()
     if await r.get(job_id) is None:
         raise not_found("后台任务")
-    async with change(actor, "sandbox", "cancel_job", job_id):
+    async with change(actor, "sandbox", "cancel_job", job_id, reload=False):
         job = await r.cancel(job_id, by=f"admin:{actor}")
     if job is None:
         raise not_found("后台任务")

@@ -1,19 +1,17 @@
 """Memory browser: topics, daily digests, glossary, user profiles, pipeline watermarks."""
 
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import ColumnElement, delete, func, or_, select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import ColumnElement, func, or_, select, update
 
 from yggdrasil.admin.auth import Actor
-from yggdrasil.admin.common import NEEDS_CONFIRM, Ok, Page, change, conflict, not_found
+from yggdrasil.admin.common import NEEDS_CONFIRM, Ok, Page, change, not_found
 from yggdrasil.db.models import (
     DailyDigest,
     GlossaryTerm,
-    MemoryVector,
     Message,
     PipelineState,
     Topic,
@@ -21,7 +19,7 @@ from yggdrasil.db.models import (
     UserProfileFact,
 )
 from yggdrasil.db.session import get_session
-from yggdrasil.memory import topics
+from yggdrasil.memory import mutations, topics
 from yggdrasil.memory.privacy import HAS_CONTENT, forget_user
 
 router = APIRouter(prefix="/memory", tags=["memory"])
@@ -121,37 +119,13 @@ class ArchiveIn(BaseModel):
 @router.post("/topics/{topic_id}/archive")
 async def archive_topic(topic_id: int, body: ArchiveIn, actor: Actor) -> TopicOut:
     """Archive (hide from the agent) or restore one topic. Archiving an open topic also ends it."""
-    async with change(actor, "topic", "archive" if body.archived else "restore", topic_id) as c:
-        t = await c.session.get(Topic, topic_id)
-        if t is None:
-            raise not_found("话题")
-        if body.archived:
-            if t.status == "open":
-                t.closed_at = datetime.now(UTC)
-            t.status = "archived"
-        elif t.status == "archived":
-            # Profiles skip archived topics; a restored one is new to them (see Topic.closed_at). The restore
-            # also counts as its curation review, so the hourly curation won't archive it again.
-            t.status, t.closed_at = "closed", datetime.now(UTC)
-            t.scored_at = t.scored_at or datetime.now(UTC)
-        await c.session.flush()
-        await c.session.refresh(t)
-    return _topic_out(t)
+    return _topic_out(await mutations.archive_topic(topic_id, archived=body.archived, actor=actor))
 
 
 @router.post("/topics/{topic_id}/close")
 async def close_topic(topic_id: int, actor: Actor) -> TopicOut:
     """End one open topic now: requests stop listing it as ongoing, history search still finds it."""
-    async with change(actor, "topic", "close", topic_id) as c:
-        t = await c.session.get(Topic, topic_id)
-        if t is None:
-            raise not_found("话题")
-        if t.status != "open":
-            raise conflict("这个话题已经结束了")
-        t.status, t.closed_at = "closed", datetime.now(UTC)
-        await c.session.flush()
-        await c.session.refresh(t)
-    return _topic_out(t)
+    return _topic_out(await mutations.close_topic(topic_id, actor=actor))
 
 
 class GroupIn(BaseModel):
@@ -165,7 +139,7 @@ class ArchiveSmallOut(BaseModel):
 @router.post("/topics/archive-small", openapi_extra=NEEDS_CONFIRM)
 async def archive_small_topics(body: GroupIn, actor: Actor) -> ArchiveSmallOut:
     """Apply the group's current archive thresholds (size and curation weight) to its finished topics."""
-    async with change(actor, "topic", "archive_small", body.group_id) as c:
+    async with change(actor, "topic", "archive_small", body.group_id, reload=False) as c:
         n = await topics.archive_closed(c.session, body.group_id)
         c.detail = {"group_id": body.group_id, "archived": n}
     return ArchiveSmallOut(archived=n)
@@ -178,7 +152,7 @@ class CloseOpenOut(BaseModel):
 @router.post("/topics/close-open", openapi_extra=NEEDS_CONFIRM)
 async def close_open_topics(body: GroupIn, actor: Actor) -> CloseOpenOut:
     """End every open topic of the group now."""
-    async with change(actor, "topic", "close_open", body.group_id) as c:
+    async with change(actor, "topic", "close_open", body.group_id, reload=False) as c:
         result = await c.session.execute(
             update(Topic)
             .where(Topic.group_id == body.group_id, Topic.status == "open")
@@ -261,11 +235,6 @@ def _glossary_out(g: GlossaryTerm) -> GlossaryOut:
     )
 
 
-def _drop_glossary_vectors(term_id: int) -> Any:
-    # The memory pipeline re-embeds glossary rows that have no vector in the active space.
-    return delete(MemoryVector).where(MemoryVector.kind == "glossary", MemoryVector.ref_id == term_id)
-
-
 @router.get("/glossary")
 async def list_glossary(
     group_id: int | None = None,
@@ -294,52 +263,23 @@ async def list_glossary(
 
 @router.post("/glossary")
 async def create_glossary_term(body: GlossaryIn, actor: Actor) -> GlossaryOut:
-    try:
-        async with change(actor, "glossary", "create") as c:
-            g = GlossaryTerm(
-                group_id=body.group_id,
-                term=body.term.strip(),
-                aliases=[a.strip() for a in body.aliases if a.strip()],
-                definition=body.definition.strip(),
-                examples=[],
-                source="admin",
-                locked=True,
-                confidence=1.0,
-            )
-            c.session.add(g)
-            await c.session.flush()
-            await c.session.refresh(g)
-            c.entity_id, c.detail = str(g.id), {"group_id": g.group_id, "term": g.term}
-    except IntegrityError as e:
-        raise conflict(f"群 {body.group_id} 已有词条 {body.term}") from e
-    return _glossary_out(g)
+    return _glossary_out(
+        await mutations.create_glossary_term(body.group_id, body.term, body.definition, body.aliases, actor=actor)
+    )
 
 
 @router.put("/glossary/{term_id}")
 async def update_glossary_term(term_id: int, body: GlossaryIn, actor: Actor) -> GlossaryOut:
-    try:
-        async with change(actor, "glossary", "update", term_id) as c:
-            g = await c.session.get(GlossaryTerm, term_id)
-            if g is None:
-                raise not_found("词条")
-            c.detail = {"before": {"term": g.term, "definition": g.definition, "aliases": list(g.aliases)}}
-            g.group_id = body.group_id
-            g.term = body.term.strip()
-            g.aliases = [a.strip() for a in body.aliases if a.strip()]
-            g.definition = body.definition.strip()
-            g.source = "admin"
-            g.locked = True
-            await c.session.execute(_drop_glossary_vectors(term_id))
-            await c.session.flush()
-            await c.session.refresh(g)
-    except IntegrityError as e:
-        raise conflict(f"群 {body.group_id} 已有词条 {body.term}") from e
-    return _glossary_out(g)
+    return _glossary_out(
+        await mutations.update_glossary_term(
+            term_id, body.group_id, body.term, body.definition, body.aliases, actor=actor
+        )
+    )
 
 
 @router.post("/glossary/{term_id}/lock")
 async def lock_glossary_term(term_id: int, body: LockIn, actor: Actor) -> GlossaryOut:
-    async with change(actor, "glossary", "lock" if body.locked else "unlock", term_id) as c:
+    async with change(actor, "glossary", "lock" if body.locked else "unlock", term_id, reload=False) as c:
         g = await c.session.get(GlossaryTerm, term_id)
         if g is None:
             raise not_found("词条")
@@ -351,13 +291,7 @@ async def lock_glossary_term(term_id: int, body: LockIn, actor: Actor) -> Glossa
 
 @router.delete("/glossary/{term_id}")
 async def delete_glossary_term(term_id: int, actor: Actor) -> Ok:
-    async with change(actor, "glossary", "delete", term_id) as c:
-        g = await c.session.get(GlossaryTerm, term_id)
-        if g is None:
-            raise not_found("词条")
-        c.detail = {"group_id": g.group_id, "term": g.term, "definition": g.definition}
-        await c.session.execute(_drop_glossary_vectors(term_id))
-        await c.session.delete(g)
+    await mutations.delete_glossary_term(term_id, actor=actor)
     return Ok()
 
 
@@ -471,14 +405,14 @@ async def delete_profile(group_id: int, user_id: int, actor: Actor) -> Ok:
     counts = await forget_user(group_id, user_id)
     if not counts["profiles"] and not counts["facts"]:
         raise not_found("画像")
-    async with change(actor, "profile", "delete", f"{group_id}:{user_id}") as c:
+    async with change(actor, "profile", "delete", f"{group_id}:{user_id}", reload=False) as c:
         c.detail = counts
     return Ok()
 
 
 @router.delete("/profiles/{group_id}/{user_id}/facts/{fact_id}")
 async def delete_profile_fact(group_id: int, user_id: int, fact_id: int, actor: Actor) -> Ok:
-    async with change(actor, "profile_fact", "delete", fact_id) as c:
+    async with change(actor, "profile_fact", "delete", fact_id, reload=False) as c:
         f = await c.session.get(UserProfileFact, fact_id)
         if f is None or f.group_id != group_id or f.user_id != user_id:
             raise not_found("事实")
@@ -490,17 +424,7 @@ async def delete_profile_fact(group_id: int, user_id: int, fact_id: int, actor: 
 @router.post("/profiles/{group_id}/{user_id}/facts/{fact_id}/restore")
 async def restore_profile_fact(group_id: int, user_id: int, fact_id: int, actor: Actor) -> FactOut:
     """Bring an archived fact back; it is locked, so curation never archives it again."""
-    async with change(actor, "profile_fact", "restore", fact_id) as c:
-        f = await c.session.get(UserProfileFact, fact_id)
-        if f is None or f.group_id != group_id or f.user_id != user_id:
-            raise not_found("事实")
-        if f.archived_at is None:
-            raise conflict("这条事实没有归档")
-        c.detail = {"group_id": group_id, "fact": f.fact, "archive_reason": f.archive_reason}
-        f.archived_at, f.archive_reason, f.locked = None, None, True
-        await c.session.flush()
-        await c.session.refresh(f)
-    return _fact_out(f)
+    return _fact_out(await mutations.restore_profile_fact(group_id, user_id, fact_id, actor=actor))
 
 
 class PipelineOut(BaseModel):

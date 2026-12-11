@@ -16,12 +16,9 @@ from yggdrasil.qq.model import Login, QQError
 _ROOT = Path(__file__).resolve().parents[1] / "yggdrasil"
 _SKIP_PARTS = frozenset({"_proto", "devtools", "__pycache__"})
 
-# Remaining known SCCs to be eliminated in Phase 2 ({admin, events, worker}) and Phase 3 ({agent, ops}).
+# Remaining known SCC to be eliminated in Phase 3 ({agent, ops}).
 _ALLOWED_TOP_SCCS: set[frozenset[str]] = {frozenset({"agent", "ops"})}
-_ALLOWED_ALL_SCCS: set[frozenset[str]] = {
-    frozenset({"agent", "ops"}),
-    frozenset({"admin", "events", "worker"}),
-}
+_ALLOWED_ALL_SCCS: set[frozenset[str]] = {frozenset({"agent", "ops"})}
 
 
 def _scan_imports() -> tuple[set[str], dict[str, set[str]], dict[str, set[str]]]:
@@ -156,6 +153,26 @@ def test_phase1_layer_invariants_hold() -> None:
     # Nothing outside entrypoints imports the NoneBot plugin package ``bot``.
     bot_importers = {u for u in units if "bot" in all_edges[u] and u != "__main__"}
     assert bot_importers == set(), f"unexpected imports of bot package: {bot_importers}"
+    # Phase 2 invariants: admin is an HTTP layer, never a service layer for domain/agent/cli/events.
+    admin_importers = {u for u in units if "admin" in all_edges[u] and u not in {"__main__", "ops"}}
+    assert admin_importers == set(), f"unexpected imports of admin package: {admin_importers}"
+    # Pure config stores stay strictly below orchestration and operational services.
+    forbidden_for_stores = {
+        "admin",
+        "agent",
+        "backfill",
+        "bot",
+        "events",
+        "moderation",
+        "ops",
+        "pipeline",
+        "sandbox",
+        "worker",
+    }
+    assert all_edges["stores"].isdisjoint(forbidden_for_stores), (
+        f"stores leaked upward: {all_edges['stores'] & forbidden_for_stores}"
+    )
+    assert all_edges["audit"] <= {"core", "db", "runtime"}
 
 
 async def test_qq_state_identity_does_not_cache_login_failure_fallback() -> None:

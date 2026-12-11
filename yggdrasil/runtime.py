@@ -159,8 +159,16 @@ def snapshot() -> Snapshot:
     return _snapshot
 
 
+def install(snap: Snapshot) -> Snapshot:
+    """Replace the process-wide snapshot directly (for tests and bootstrap). Returns the previous snapshot."""
+    global _snapshot
+    previous = _snapshot
+    _snapshot = snap
+    return previous
+
+
 def on_reload(fn: Callable[[Snapshot], Awaitable[None] | None]) -> None:
-    """Register a callback run after every reload (e.g. recompiling the trigger index)."""
+    """Register a callback run after every reload (e.g. syncing the Milky link)."""
     _listeners.append(fn)
 
 
@@ -281,25 +289,44 @@ async def publish_change(reason: str) -> None:
     await redis_client().publish(CHANNEL, reason)
 
 
-async def listen_forever() -> None:
-    """Reload on every published change. Reconnects with backoff."""
+async def listen_forever(*, refresh_s: float = 120.0) -> None:
+    """Reload on every published change, after every (re)subscribe, and periodically as a safety net."""
     delay = 1.0
     while True:
+        pubsub = None
         try:
             pubsub = aioredis.Redis.from_pool(redis_client().connection_pool).pubsub()
             await pubsub.subscribe(CHANNEL)
             delay = 1.0
-            async for message in pubsub.listen():
+            # Reconcile anything committed while disconnected or during backoff.
+            await _reload_safe("resubscribe")
+            while True:
+                message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=refresh_s)
+                if message is None:
+                    await _reload_safe("periodic")
+                    continue
                 if message.get("type") != "message":
                     continue
                 LOGGER.info("config change: {}", message.get("data"))
-                try:
-                    await load()
-                except Exception:
-                    LOGGER.exception("config reload failed")
+                await _reload_safe("message")
         except asyncio.CancelledError:
             raise
         except Exception:
             LOGGER.exception("config listener error; retrying in {}s", delay)
             await asyncio.sleep(delay)
             delay = min(delay * 2, 30)
+        finally:
+            if pubsub is not None:
+                try:
+                    await pubsub.aclose()
+                except Exception:
+                    pass
+
+
+async def _reload_safe(reason: str) -> bool:
+    try:
+        await load()
+        return True
+    except Exception:
+        LOGGER.exception("config reload failed ({})", reason)
+        return False

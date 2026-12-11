@@ -2,16 +2,12 @@
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
 from typing import Any
 
 from fastapi import HTTPException, status
 from pydantic import BaseModel
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from yggdrasil import runtime
-from yggdrasil.db.models import ConfigAudit
-from yggdrasil.db.session import get_session
+from yggdrasil.audit import Change, audited_write
 
 
 class Page[T](BaseModel):
@@ -40,25 +36,13 @@ class VerdictOut(BaseModel):
     latency_ms: int = 0
 
 
-@dataclass
-class Change:
-    session: AsyncSession
-    entity_id: str
-    detail: dict[str, Any] = field(default_factory=dict)
-
-
 @asynccontextmanager
-async def change(actor: str, entity: str, action: str, entity_id: object = "") -> AsyncIterator[Change]:
-    """Session for one admin mutation: writes ``config_audit`` in the same transaction,
-    then (after commit) notifies every process to reload its runtime snapshot.
-
-    Set ``c.entity_id`` inside the block when the id is only known after insert.
-    """
-    async with get_session() as session:
-        c = Change(session, str(entity_id))
+async def change(
+    actor: str, entity: str, action: str, entity_id: object = "", *, reload: bool = True
+) -> AsyncIterator[Change]:
+    """Admin router wrapper over :func:`yggdrasil.audit.audited_write` (defaults to ``reload=True``)."""
+    async with audited_write(actor, entity, action, entity_id, reload=reload) as c:
         yield c
-        session.add(ConfigAudit(actor=actor, entity=entity, entity_id=c.entity_id, action=action, detail=c.detail))
-    await runtime.publish_change(f"{entity}.{action} {c.entity_id}".strip())
 
 
 def not_found(what: str = "对象") -> HTTPException:

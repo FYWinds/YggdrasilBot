@@ -169,18 +169,22 @@ def fake_redis(_redis: fakeredis.FakeAsyncRedis) -> fakeredis.FakeAsyncRedis:
 
 
 @pytest.fixture
-def snapshot(monkeypatch: pytest.MonkeyPatch) -> Callable[..., runtime.Snapshot]:
+def snapshot() -> Iterator[Callable[..., runtime.Snapshot]]:
     """Install a runtime config for this test: ``snapshot(groups={...}, routes={...})``. Calls add up (later fields
     win) on top of an empty ``Snapshot``; the previous one is back after the test."""
     current = runtime.Snapshot()
+    saved = runtime.snapshot()
 
-    def install(**fields: Any) -> runtime.Snapshot:
+    def _install(**fields: Any) -> runtime.Snapshot:
         nonlocal current
         current = dataclasses.replace(current, _settings_cache={}, **fields)
-        monkeypatch.setattr(runtime, "_snapshot", current)
+        runtime.install(current)
         return current
 
-    return install
+    try:
+        yield _install
+    finally:
+        runtime.install(saved)
 
 
 @pytest.fixture

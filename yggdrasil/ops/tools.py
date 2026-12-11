@@ -29,14 +29,10 @@ from pydantic_core import to_jsonable_python
 from sqlalchemy import func, select
 
 from yggdrasil import events
-from yggdrasil.admin import bans as bans_api
-from yggdrasil.admin import groups as groups_api
-from yggdrasil.admin import reviews as reviews_api
-from yggdrasil.admin import routes as routes_api
-from yggdrasil.admin import settings_api
-from yggdrasil.admin import triggers as triggers_api
 from yggdrasil.agent.deps import Deps
 from yggdrasil.agent.tools import tools_for
+from yggdrasil.audit import DomainError, audited_write
+from yggdrasil.backfill import request_backfill
 from yggdrasil.core.log import LOGGER
 from yggdrasil.core.metrics import TOOL_CALLS, TOOL_DURATION
 from yggdrasil.db.models import (
@@ -51,11 +47,18 @@ from yggdrasil.db.models import (
 )
 from yggdrasil.db.session import get_session
 from yggdrasil.kv import redis_client
+from yggdrasil.moderation import review as review_mod
 from yggdrasil.ops import panel
 from yggdrasil.people import label, names_in_groups, self_label
 from yggdrasil.qq.model import Protocol, QQError
 from yggdrasil.runtime import snapshot
-from yggdrasil.settings import Settings
+from yggdrasil.schema import BotReply
+from yggdrasil.settings import Settings, effective_settings
+from yggdrasil.stores import bans as bans_store
+from yggdrasil.stores import groups as groups_store
+from yggdrasil.stores import routes as routes_store
+from yggdrasil.stores import settings as settings_store
+from yggdrasil.stores import triggers as triggers_store
 from yggdrasil.tools.errors import ToolError
 
 _UNDO_KEEP = 20
@@ -147,6 +150,14 @@ def _op[**P](name: str, *, write: bool = False) -> Callable[[Callable[P, Awaitab
                 if write:
                     ctx.deps.actions.append(result)
                 return result
+            except DomainError as e:
+                outcome = "error"
+                ctx.deps.notes.failed(ctx.tool_call_id)
+                return f"[失败] {_detail(e.detail)}"
+            except review_mod.ReviewError as e:
+                outcome = "error"
+                ctx.deps.notes.failed(ctx.tool_call_id)
+                return f"[失败] {e}"
             except HTTPException as e:
                 outcome = "error"
                 ctx.deps.notes.failed(ctx.tool_call_id)
@@ -246,7 +257,7 @@ async def status(ctx: RunContext[OpsDeps]) -> str:
 async def get_settings(ctx: RunContext[OpsDeps], group_id: int | None = None, section: str | None = None) -> str:
     """查看设置。group_id 为空看全局；section 指定一节（persona、interaction、moderation、ratelimit、context、
     tools、memory、privacy）时额外返回这一节的生效值。stored 是手动改过的部分，没写的项用默认值或全局值。"""
-    base = await settings_api.global_doc()
+    base = await settings_store.global_doc()
     stored = base
     if group_id is not None:
         async with get_session() as s:
@@ -256,7 +267,7 @@ async def get_settings(ctx: RunContext[OpsDeps], group_id: int | None = None, se
             stored = dict(g.settings)
     out: dict[str, Any] = {"scope": f"group {group_id}" if group_id is not None else "global", "stored": stored}
     if section:
-        effective = settings_api.effective_settings(base, stored if group_id is not None else None)
+        effective = effective_settings(base, stored if group_id is not None else None)
         if section not in Settings.model_fields:
             raise ToolError(f"没有 {section} 这一节，可选：{', '.join(Settings.model_fields)}")
         out["effective"] = {section: getattr(effective, section).model_dump(mode="json")}
@@ -286,7 +297,7 @@ async def settings_reference(ctx: RunContext[OpsDeps], section: str) -> str:
 @_op("list_groups")
 async def list_groups(ctx: RunContext[OpsDeps]) -> str:
     """所有已知的群：群号、名称、是否启用、有没有单群设置覆盖。"""
-    groups = await groups_api.list_groups()
+    groups = await groups_store.list_groups()
     return _json(
         [{"group_id": g.group_id, "name": g.name, "enabled": g.enabled, "overrides": g.settings} for g in groups]
     )
@@ -312,7 +323,7 @@ async def list_routes(ctx: RunContext[OpsDeps]) -> str:
 @_op("list_triggers")
 async def list_triggers(ctx: RunContext[OpsDeps]) -> str:
     """所有触发规则（id、handler、范围、匹配方式、关键词、优先级、是否启用）。"""
-    rows = await triggers_api.list_triggers()
+    rows = await triggers_store.list_triggers()
     return _json(
         [
             t.model_dump(
@@ -339,17 +350,17 @@ async def list_reviews(
     ctx: RunContext[OpsDeps], status: Literal["pending", "approved", "rejected", "expired"] = "pending"
 ) -> str:
     """审核队列（默认只看待审核）：R 号、群、请求、候选回复开头、审核结果。"""
-    page = await reviews_api.list_reviews(status=status, limit=20, offset=0)
+    rows, _total = await review_mod.list_reviews(status=status, limit=20, offset=0)
     return _json(
         [
             {
                 "id": f"R{r.id}",
                 "group_id": r.group_id,
                 "request": r.request_text[:200],
-                "reply": " ".join(s.content for s in r.reply.sections)[:200],
-                "verdict": r.verdict.model_dump(include={"verdict", "score", "categories"}),
+                "reply": " ".join(s.content for s in BotReply.model_validate(r.reply).sections)[:200],
+                "verdict": {k: r.verdict.get(k) for k in ("verdict", "score", "categories") if k in r.verdict},
             }
-            for r in page.items
+            for r in rows
         ]
     )
 
@@ -386,9 +397,9 @@ async def update_settings(ctx: RunContext[OpsDeps], patch: dict[str, Any], group
     """修改设置。patch 是按节嵌套的部分设置，例如 {"moderation": {"default_rule": {"threshold": 0.9}}}；
     值写 null 表示删掉这项手动设置（恢复默认，或单群恢复成全局值）。group_id 为空改全局，否则只改这个群。"""
     if group_id is None:
-        before = await settings_api.global_doc()
+        before = await settings_store.global_doc()
         after = merge_patch(before, patch)
-        await settings_api.put_global_settings(after, ctx.deps.actor)
+        await settings_store.put_global_settings(after, ctx.deps.actor)
     else:
         async with get_session() as s:
             g = await s.get(Group, group_id)
@@ -396,7 +407,7 @@ async def update_settings(ctx: RunContext[OpsDeps], patch: dict[str, Any], group
                 raise ToolError(f"群 {group_id} 不在列表里")
             before = dict(g.settings)
         after = merge_patch(before, patch)
-        await settings_api.put_group_settings(group_id, after, ctx.deps.actor)
+        await settings_store.put_group_settings(group_id, after, ctx.deps.actor)
     scope = "全局" if group_id is None else f"群 {group_id} "
     await _push_undo(ctx.deps, f"{scope}设置", {"kind": "settings", "group_id": group_id, "doc": before})
     return f"已修改{scope}设置：{_json(patch)}"
@@ -413,12 +424,12 @@ async def set_group(
         prev = {"name": g.name, "enabled": g.enabled} if g else None
     if prev is None and enabled is None:
         raise ToolError(f"群 {group_id} 不在列表里，要新增请同时指定 enabled")
-    body = groups_api.GroupIn(
+    body = groups_store.GroupIn(
         name=name if name is not None else (prev or {}).get("name", ""),
         enabled=enabled if enabled is not None else bool(prev and prev["enabled"]),
         settings=None,
     )
-    out = await groups_api.upsert_group(group_id, body, ctx.deps.actor)
+    out = await groups_store.upsert_group(group_id, body, ctx.deps.actor)
     await _push_undo(ctx.deps, f"群 {group_id}", {"kind": "group", "group_id": group_id, "prev": prev})
     return f"群 {out.group_id}（{out.name}）：{'启用' if out.enabled else '停用'}"
 
@@ -426,7 +437,12 @@ async def set_group(
 @_op("backfill_group", write=True)
 async def backfill_group(ctx: RunContext[OpsDeps], group_id: int) -> str:
     """回填一个群的历史消息（后台进行，数量由 memory.backfill_messages 决定）。不能撤销。"""
-    await groups_api.backfill_group(group_id, ctx.deps.actor)
+    if not await groups_store.group_exists(group_id):
+        raise ToolError(f"群 {group_id} 不存在")
+    if not request_backfill(group_id):
+        raise ToolError("这个群的回填正在进行中")
+    async with audited_write(ctx.deps.actor, "group", "backfill", group_id, reload=False):
+        pass
     return f"已开始回填群 {group_id}"
 
 
@@ -442,15 +458,15 @@ async def decide_review(
     if review_id is None and ctx.deps.quoted and (m := re.search(r"R(\d+)", ctx.deps.quoted.text)):
         review_id = int(m.group(1))
     if review_id is None:
-        page = await reviews_api.list_reviews(status="pending", limit=5, offset=0)
-        if page.total != 1:
-            raise ToolError(f"待审核有 {page.total} 条，请说明是哪一条（R 号）")
-        review_id = page.items[0].id
-    out = await reviews_api.decide_review(review_id, reviews_api.DecideIn(action=action, text=text), ctx.deps.actor)
+        rows, total = await review_mod.list_reviews(status="pending", limit=5, offset=0)
+        if total != 1:
+            raise ToolError(f"待审核有 {total} 条，请说明是哪一条（R 号）")
+        review_id = rows[0].id
+    out = await review_mod.decide(review_id, action, ctx.deps.actor, edited_text=text if action == "edit" else None)
     return f"R{out.id} → {out.status}"
 
 
-class TriggerSpec(triggers_api.TriggerIn):
+class TriggerSpec(triggers_store.TriggerIn):
     """Same fields and checks as the dashboard's trigger form."""
 
 
@@ -463,10 +479,10 @@ async def save_trigger(ctx: RunContext[OpsDeps], trigger: TriggerSpec, trigger_i
             row = await s.get(CommandTrigger, trigger_id)
             if row is None:
                 raise ToolError(f"规则 {trigger_id} 不存在")
-            prev = triggers_api.TriggerIn.model_validate(row, from_attributes=True).model_dump()
-        out = await triggers_api.update_trigger(trigger_id, trigger, ctx.deps.actor)
+            prev = triggers_store.TriggerIn.model_validate(row, from_attributes=True).model_dump()
+        out = await triggers_store.update_trigger(trigger_id, trigger, ctx.deps.actor)
     else:
-        out = await triggers_api.create_trigger(trigger, ctx.deps.actor)
+        out = await triggers_store.create_trigger(trigger, ctx.deps.actor)
     await _push_undo(ctx.deps, f"触发规则 {out.id}", {"kind": "trigger", "id": out.id, "prev": prev})
     return f"规则 {out.id} 已保存"
 
@@ -478,8 +494,8 @@ async def delete_trigger(ctx: RunContext[OpsDeps], trigger_id: int) -> str:
         row = await s.get(CommandTrigger, trigger_id)
         if row is None:
             raise ToolError(f"规则 {trigger_id} 不存在")
-        prev = triggers_api.TriggerIn.model_validate(row, from_attributes=True).model_dump()
-    await triggers_api.delete_trigger(trigger_id, ctx.deps.actor)
+        prev = triggers_store.TriggerIn.model_validate(row, from_attributes=True).model_dump()
+    await triggers_store.delete_trigger(trigger_id, ctx.deps.actor)
     await _push_undo(ctx.deps, f"删除规则 {trigger_id}", {"kind": "trigger", "id": None, "prev": prev})
     return f"规则 {trigger_id} 已删除"
 
@@ -505,26 +521,26 @@ async def set_route(
     async with get_session() as s:
         row = await s.get(TaskRoute, task)
         prev = (
-            routes_api.RouteIn(
+            routes_store.RouteIn(
                 provider_id=row.provider_id,
                 model=row.model,
                 params=dict(row.params),
                 fallback_provider_id=row.fallback_provider_id,
                 fallback_model=row.fallback_model,
-                limits=routes_api.RouteLimits(**row.limits),
+                limits=routes_store.RouteLimits(**row.limits),
             ).model_dump()
             if row
             else None
         )
-    body = routes_api.RouteIn(
+    body = routes_store.RouteIn(
         provider_id=await _provider_id(provider),
         model=model,
         params=(prev or {}).get("params", {}),
         fallback_provider_id=await _provider_id(fallback_provider) if fallback_provider and fallback_model else None,
         fallback_model=fallback_model if fallback_provider else None,
-        limits=routes_api.RouteLimits(**(prev or {}).get("limits", {})),
+        limits=routes_store.RouteLimits(**(prev or {}).get("limits", {})),
     )
-    await routes_api.upsert_route(task, body, ctx.deps.actor)
+    await routes_store.upsert_route(task, body, ctx.deps.actor)
     await _push_undo(ctx.deps, f"路由 {task}", {"kind": "route", "task": task, "prev": prev})
     return f"{task} → {provider}/{model}"
 
@@ -539,26 +555,26 @@ async def undo_last_change(ctx: RunContext[OpsDeps]) -> str:
     actor, kind = ctx.deps.actor, step["kind"]
     if kind == "settings":
         if step["group_id"] is None:
-            await settings_api.put_global_settings(step["doc"], actor)
+            await settings_store.put_global_settings(step["doc"], actor)
         else:
-            await settings_api.put_group_settings(step["group_id"], step["doc"], actor)
+            await settings_store.put_group_settings(step["group_id"], step["doc"], actor)
     elif kind == "group":
         if step["prev"] is None:
-            await groups_api.delete_group(step["group_id"], actor)
+            await groups_store.delete_group(step["group_id"], actor)
         else:
-            await groups_api.upsert_group(step["group_id"], groups_api.GroupIn(**step["prev"]), actor)
+            await groups_store.upsert_group(step["group_id"], groups_store.GroupIn(**step["prev"]), actor)
     elif kind == "trigger":
         if step["prev"] is None:
-            await triggers_api.delete_trigger(step["id"], actor)
+            await triggers_store.delete_trigger(step["id"], actor)
         elif step["id"] is None:
-            await triggers_api.create_trigger(triggers_api.TriggerIn(**step["prev"]), actor)
+            await triggers_store.create_trigger(triggers_store.TriggerIn(**step["prev"]), actor)
         else:
-            await triggers_api.update_trigger(step["id"], triggers_api.TriggerIn(**step["prev"]), actor)
+            await triggers_store.update_trigger(step["id"], triggers_store.TriggerIn(**step["prev"]), actor)
     elif kind == "route":
         if step["prev"] is None:
-            await routes_api.delete_route(step["task"], actor)
+            await routes_store.delete_route(step["task"], actor)
         else:
-            await routes_api.upsert_route(step["task"], routes_api.RouteIn(**step["prev"]), actor)
+            await routes_store.upsert_route(step["task"], routes_store.RouteIn(**step["prev"]), actor)
     return f"已撤销：{step['label']}"
 
 
@@ -714,8 +730,8 @@ async def ban_user(
     """封禁一个人：到期之前他触发 bot（指令、@、回复 bot）都不会被理会，只会被贴一个表情；他的消息照常记录。这是
     bot 自己不理他，和 QQ 群禁言（qq_api）不是一回事。minutes 是从现在起封多少分钟（一小时 60，一天 1440）；group_id
     不填是所有群和私聊，填了只在那个群。同一个人同一范围再封一次会覆盖原来的时间。超级管理员不能被封。"""
-    ban = await bans_api.create_ban(
-        bans_api.BanIn(user_id=user_id, group_id=group_id, minutes=minutes, reason=reason), ctx.deps.actor
+    ban = await bans_store.create_ban(
+        bans_store.BanIn(user_id=user_id, group_id=group_id, minutes=minutes, reason=reason), ctx.deps.actor
     )
     scope = "所有群和私聊" if ban.group_id is None else f"群 {ban.group_id}"
     return f"已封禁 {user_id}（{scope}），到 {ban.until.astimezone():%m-%d %H:%M} 为止"
@@ -726,13 +742,13 @@ async def unban_user(ctx: RunContext[OpsDeps], user_id: int, group_id: int | Non
     """解除一个人的封禁。group_id 不填：他的封禁全部解除；填了只解除那个群的。"""
     lifted = [
         ban
-        for ban in await bans_api.list_bans()
+        for ban in await bans_store.list_bans()
         if ban.user_id == user_id and (group_id is None or ban.group_id == group_id)
     ]
     if not lifted:
         raise ToolError(f"{user_id} 现在没有被封禁")
     for ban in lifted:
-        await bans_api.delete_ban(ban.id, ctx.deps.actor)
+        await bans_store.delete_ban(ban.id, ctx.deps.actor)
     return f"已解除 {user_id} 的封禁（{len(lifted)} 条）"
 
 
