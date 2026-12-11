@@ -24,6 +24,31 @@ from yggdrasil.core.log import LOGGER
 from yggdrasil.relay.grants import Grant, authenticate, request_token
 
 NAME_HEADER = "X-Ygg-File-Name"
+# Tool arguments and media refs are small JSON payloads; cap them so workspace code can't make the bot buffer gigabytes.
+MAX_BODY_BYTES = 1 * 1024 * 1024
+
+
+class BodyTooLarge(Exception):
+    """A request body exceeded the route's size cap."""
+
+
+async def read_body(request: Request, max_bytes: int) -> bytes:
+    """Read a request body up to ``max_bytes``, refusing both declared and streamed overshoots without buffering."""
+    declared = request.headers.get("content-length")
+    if declared is not None:
+        try:
+            if int(declared) > max_bytes:
+                raise BodyTooLarge
+        except ValueError:
+            pass
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > max_bytes:
+            raise BodyTooLarge
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 def _error(status: int, message: str) -> JSONResponse:
@@ -42,7 +67,10 @@ async def _grant(request: Request) -> Grant:
 
 async def _body(request: Request) -> object:
     """The JSON body (``{}`` when empty); None when it isn't JSON, for the call to refuse as invalid arguments."""
-    raw = await request.body()
+    try:
+        raw = await read_body(request, MAX_BODY_BYTES)
+    except BodyTooLarge:
+        raise Refused(413, f"请求体太大（超过 {MAX_BODY_BYTES // 1024 // 1024} MiB）") from None
     try:
         return json.loads(raw) if raw.strip() else {}
     except ValueError:

@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import redis.asyncio as aioredis
+from pydantic import ValidationError
 from sqlalchemy import select
 
 from yggdrasil.config import APP_CONFIG
@@ -128,7 +129,15 @@ class Snapshot:
         cached = self._settings_cache.get(group_id)
         if cached is None:
             group = self.groups.get(group_id) if group_id is not None else None
-            cached = effective_settings(self.global_settings_doc, group.settings_doc if group else None)
+            try:
+                cached = effective_settings(self.global_settings_doc, group.settings_doc if group else None)
+            except ValidationError as e:
+                if group_id is not None:
+                    LOGGER.error("invalid merged settings for group {}, falling back to global: {}", group_id, e)
+                    cached = self.settings(None)
+                else:
+                    LOGGER.error("invalid global settings document, falling back to defaults: {}", e)
+                    cached = Settings()
             self._settings_cache[group_id] = cached
         return cached
 

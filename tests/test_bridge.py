@@ -305,3 +305,25 @@ async def test_a_job_grant_resolves_the_requesting_runs_handles_as_text_and_byte
     )
     assert seen.status_code == 200
     assert seen.json()["text"] == "（以下是另一个模型写的图片描述）\n是什么：一个红色方块"
+
+
+async def test_bridge_refuses_oversized_body_declared_and_streamed(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from yggdrasil.relay import bridge as relay_bridge
+
+    monkeypatch.setattr(relay_bridge, "MAX_BODY_BYTES", 256)
+    token = await _token(tools=("read_url",))
+    big = b'{"url_or_handle":"https://example.com/' + b"a" * 300 + b'"}'
+
+    declared = await client.post("/v1/tools/read_url", headers=_auth(token), content=big)
+    assert declared.status_code == 413
+    assert "请求体太大" in declared.json()["error"]
+
+    async def chunks() -> AsyncIterator[bytes]:
+        for i in range(0, len(big), 64):
+            yield big[i : i + 64]
+
+    streamed = await client.post("/v1/media", headers=_auth(token), content=chunks())
+    assert streamed.status_code == 413
+    assert "请求体太大" in streamed.json()["error"]

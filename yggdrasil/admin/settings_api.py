@@ -5,6 +5,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, ValidationError
+from sqlalchemy import select
 
 from yggdrasil.admin.auth import Actor
 from yggdrasil.admin.common import change, not_found
@@ -86,6 +87,21 @@ async def get_global_settings() -> SettingsView:
 async def put_global_settings(body: dict[str, Any], actor: Actor) -> SettingsView:
     effective = validate_doc(body, None)
     async with change(actor, "settings", "update", "global") as c:
+        # Global edits must stay valid when merged with every group's overrides (otherwise that group breaks at load).
+        for g in (await c.session.scalars(select(Group).order_by(Group.group_id))).all():
+            if not g.settings:
+                continue
+            try:
+                effective_settings(body, g.settings)
+            except ValidationError as e:
+                who = f"群 {g.name}({g.group_id})" if g.name else f"群 {g.group_id}"
+                raise HTTPException(
+                    status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    [
+                        {"loc": ["body", *err["loc"]], "msg": f"与{who}的覆盖冲突：{err['msg']}", "type": err["type"]}
+                        for err in e.errors()
+                    ],
+                ) from e
         doc = await c.session.get(SettingsDoc, "global")
         if doc is None:
             c.session.add(SettingsDoc(key="global", value=body))

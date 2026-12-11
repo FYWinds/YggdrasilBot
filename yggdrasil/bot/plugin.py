@@ -121,6 +121,10 @@ async def dispatch(qq: QQ, incoming: Incoming) -> Resolved | None:
     )
     if resolved is None:
         return None
+    # Trigger rules are editable (empty allowed_roles means everyone); admin.* is always superuser-only.
+    if resolved.handler.startswith("admin.") and role != "superuser":
+        LOGGER.warning("ignored {} trigger from non-superuser {}", resolved.handler, incoming.user_id)
+        return None
     if group_id is not None and role != "superuser" and await sent_by_bot(qq, incoming, snap.settings(group_id)):
         LOGGER.info("ignored {} trigger from bot {} in group {}", resolved.handler, incoming.user_id, group_id)
         return None
@@ -217,7 +221,7 @@ async def _review(qq: QQ, incoming: Incoming, resolved: Resolved) -> None:
     """``approve|reject|edit R<id> [new text]``, in a private chat (the trigger rules write the first word)."""
     from yggdrasil.moderation.review import ReviewError, decide, parse_review_id
 
-    if incoming.group_id is not None:
+    if incoming.group_id is not None or incoming.user_id not in snapshot().superusers:
         return
     action, _, rest = resolved.args.partition(" ")
     raw_id, _, text = rest.strip().partition(" ")
@@ -243,6 +247,8 @@ async def _status(qq: QQ, incoming: Incoming, resolved: Resolved) -> None:
     from yggdrasil.moderation.review import pending_count
 
     snap = snapshot()
+    if incoming.user_id not in snap.superusers:
+        return
     enabled = [g for g in snap.groups.values() if g.enabled]
     await _say(
         qq,

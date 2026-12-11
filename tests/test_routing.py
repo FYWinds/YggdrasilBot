@@ -124,3 +124,49 @@ async def test_a_bare_decision_in_private_goes_to_ops(plugin: ModuleType, monkey
 
     assert seen == ["拒绝"]
     assert qq.called("send") == []
+
+
+@pytest.mark.usefixtures("recorded")
+@pytest.mark.parametrize("handler", ["admin.review", "admin.status", "admin.ops"])
+async def test_admin_handlers_require_superuser_even_with_open_trigger_rule(
+    plugin: ModuleType,
+    snapshot: Callable[..., Snapshot],
+    monkeypatch: pytest.MonkeyPatch,
+    handler: str,
+) -> None:
+    open_rule = TriggerRule(
+        id=99,
+        handler=handler,
+        scope="global",
+        group_id=None,
+        match_type="keyword_prefix",
+        patterns=("adm",),
+        arg_template=None,
+        require_mention=False,
+        target="self",
+        priority=10,
+        cooldown_s=0,
+        allowed_roles=(),  # empty means everyone in the trigger index
+    )
+    snapshot(groups={GROUP: GroupInfo(GROUP, "g", True, {})}, triggers=(open_rule,), superusers=frozenset({OWNER}))
+
+    decided: list[int] = []
+
+    async def decide(review_id: int, *_a: Any, **_k: Any) -> Any:
+        decided.append(review_id)
+        return SimpleNamespace(id=review_id, status="approved")
+
+    monkeypatch.setattr(review, "decide", decide)
+    qq = FakeQQ({"login": Login(SELF, "Yggdrasil"), "member": QQError("no member info")}, self_id=SELF)
+
+    non_su = incoming("adm approve R1", group_id=None, user_id=MEMBER, self_id=SELF)
+    assert await plugin.dispatch(qq, non_su) is None
+    # Defense in depth: even calling the handler directly does nothing for non-superusers.
+    await plugin.HANDLERS[handler](qq, non_su, Resolved(handler, 99, "approve R1", (), "self", 0, False))
+    assert decided == []
+    assert qq.called("send") == []
+
+    su = incoming("adm approve R1", group_id=None, user_id=OWNER, self_id=SELF)
+    matched = await plugin.dispatch(qq, su)
+    assert matched is not None
+    assert matched.handler == handler

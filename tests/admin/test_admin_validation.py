@@ -145,6 +145,48 @@ async def test_group_settings_validated_over_global(
 
 
 @pytest.mark.db
+async def test_global_settings_put_rejects_group_override_conflict(
+    client: httpx.AsyncClient, published: list[str], cleanup_audit: None
+) -> None:
+    gid = fresh_group()
+    async with get_session() as s:
+        before = await s.get(SettingsDoc, "global")
+        before_value = dict(before.value) if before else None
+    try:
+        assert (
+            await client.put(
+                f"/api/groups/{gid}",
+                json={"name": "冲突测试群", "enabled": True, "settings": {"tools": {"sandbox_idle_min": 15}}},
+            )
+        ).status_code == 200
+        published.clear()
+        # 1200s = 20 min exceeds the group's 15-min idle timeout (cross-field validator fails on merged settings).
+        resp = await client.put("/api/settings/global", json={"tools": {"sandbox_invocation_s": 1200}})
+        assert resp.status_code == 422, resp.text
+        assert str(gid) in resp.text
+        assert published == []
+        async with get_session() as s:
+            after = await s.get(SettingsDoc, "global")
+            assert (dict(after.value) if after else None) == before_value
+    finally:
+        async with get_session() as s:
+            await s.execute(delete(Group).where(Group.group_id == gid))
+
+
+def test_snapshot_settings_falls_back_when_group_override_conflicts() -> None:
+    from yggdrasil.runtime import GroupInfo, Snapshot
+
+    snap = Snapshot(
+        global_settings_doc={"tools": {"sandbox_invocation_s": 1200}},
+        groups={10001: GroupInfo(10001, "g", True, {"tools": {"sandbox_idle_min": 15}})},
+    )
+    # Invalid merged group override degrades to global instead of crashing dispatch/worker.
+    resolved = snap.settings(10001)
+    assert resolved.tools.sandbox_invocation_s == 1200
+    assert resolved.tools.sandbox_idle_min == snap.settings(None).tools.sandbox_idle_min
+
+
+@pytest.mark.db
 async def test_provider_key_is_never_returned(
     client: httpx.AsyncClient, published: list[str], cleanup_audit: None
 ) -> None:

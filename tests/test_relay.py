@@ -432,3 +432,25 @@ async def test_relay_that_cannot_bind_stays_disabled(relay_config: int) -> None:
         await start_relay()  # logs, doesn't raise or exit
         assert relay_url() is None
         await stop_relay()
+
+
+async def test_messages_refuses_oversized_body_declared_and_streamed(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from yggdrasil.relay import server as relay_server
+
+    monkeypatch.setattr(relay_server, "MAX_BODY_BYTES", 256)
+    token = await _token()
+    big = b'{"model":"' + MODEL.encode() + b'","pad":"' + b"x" * 300 + b'"}'
+
+    declared = await client.post("/v1/messages", content=big, headers={"x-api-key": token})
+    assert declared.status_code == 413
+    assert declared.headers.get("x-should-retry") == "false"
+
+    async def chunks() -> AsyncIterator[bytes]:
+        for i in range(0, len(big), 64):
+            yield big[i : i + 64]
+
+    streamed = await client.post("/v1/messages", content=chunks(), headers={"x-api-key": token})
+    assert streamed.status_code == 413
+    assert streamed.headers.get("x-should-retry") == "false"
