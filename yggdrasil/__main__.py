@@ -93,9 +93,9 @@ def _per_protocol(self_ids: set[str]) -> list[tuple[float, dict[str, str]]]:
 
 
 def _register_gauges() -> None:
-    from yggdrasil.bot import state
     from yggdrasil.core.metrics import observe_gauge
     from yggdrasil.ingest.writer import WRITER
+    from yggdrasil.qq import state
 
     observe_gauge("ygg.qq.connected", "{bot}", lambda: _per_protocol(set(state.connected)))
     # Connected and not reported logged out: what actually decides whether QQ messages flow.
@@ -141,7 +141,7 @@ def _health_routes(app: FastAPI) -> None:
         connections move at shutdown: SnowLuma reconnects to the new pod once SIGTERM closes its socket, and the new
         pod's Milky link connects once this one releases the link lease (``qq.milky_link``).
         """
-        from yggdrasil.bot.inflight import drain
+        from yggdrasil.core.inflight import drain
 
         left = await drain(min(max_wait, 600))
         LOGGER.info("drained for shutdown; {} tasks still running", left)
@@ -200,20 +200,27 @@ def main() -> None:
         from pydantic_ai.models.instrumented import InstrumentationSettings
 
         from yggdrasil import runtime
+        from yggdrasil.agent.bridge import register_bridge
         from yggdrasil.db.session import init_engine
         from yggdrasil.ingest.writer import WRITER
         from yggdrasil.moderation.review import expire_loop
+        from yggdrasil.pipeline import ratelimit
+        from yggdrasil.pipeline.report import run_report
         from yggdrasil.readiness import wait_for_dependencies
         from yggdrasil.relay.server import start_relay
         from yggdrasil.sandbox import manager
         from yggdrasil.sandbox.jobs import runner
         from yggdrasil.seed import seed_defaults
+        from yggdrasil.stickers import collect as sticker_collect
         from yggdrasil.stickers.drop import deliver_forever
 
         init_engine(statement_timeout_ms=DB_CONFIG.bot_statement_timeout_ms)
         await wait_for_dependencies()
         await seed_defaults()
         snap = await runtime.load()
+        WRITER.register_hook(sticker_collect.ingest_hook)
+        register_bridge()
+        runner().configure(report=run_report, bill=ratelimit.add_tokens)
         Agent.instrument_all(
             InstrumentationSettings(
                 include_content=snap.settings().privacy.capture_llm_content, include_binary_content=False

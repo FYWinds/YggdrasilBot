@@ -19,16 +19,13 @@ from yggdrasil.agent import bridge
 from yggdrasil.agent.budget import ToolBudget
 from yggdrasil.agent.context import build_context, build_followup_context
 from yggdrasil.agent.deps import Deps, Handles
-from yggdrasil.agent.media import keep_context_images
 from yggdrasil.agent.permissions import Role, may_recall, speaker_role
 from yggdrasil.agent.repair import ReplyRepair
-from yggdrasil.agent.schema import BotReply, reply_format
 from yggdrasil.agent.skills import at_hand, draw, skill_names, skills_for
 from yggdrasil.agent.skills import ops as ops_skill
 from yggdrasil.agent.tools import ALL_TOOLS, action_tools, suite_enabled, tool_names, tools_for
 from yggdrasil.agent.tools import sandbox as sandbox_tools
 from yggdrasil.agent.tools.images import check_reply_images, reply_images
-from yggdrasil.bot.state import identity, should_quote
 from yggdrasil.core.log import LOGGER
 from yggdrasil.core.metrics import INVOCATION_ACK_LATENCY, INVOCATION_DURATION, INVOCATIONS
 from yggdrasil.core.telemetry import TRACER, current_trace_id
@@ -37,16 +34,19 @@ from yggdrasil.delivery.send import MessageDropped, react, send_plain, send_text
 from yggdrasil.llm.errors import describe, refusal
 from yggdrasil.llm.registry import Pinned, ResolvedModel, TaskNotConfigured, chat_model, pins, record_usage
 from yggdrasil.llm.streaming import RUN_STATS, RunStats, drain_events
+from yggdrasil.media import inline_images, keep_context_images
 from yggdrasil.moderation.guard import Verdict, moderate
 from yggdrasil.ops.tools import OpsDeps
 from yggdrasil.pipeline import ack as ack_mod
 from yggdrasil.pipeline import ratelimit, recalls, record, repeats
 from yggdrasil.pipeline import session as sessions
-from yggdrasil.pipeline.prompt import inline_images, instructions, now_text, switch_note, workspace_rules
+from yggdrasil.pipeline.prompt import instructions, now_text, switch_note, workspace_rules
 from yggdrasil.qq.client import QQ
 from yggdrasil.qq.model import Incoming
+from yggdrasil.qq.state import identity, should_quote
 from yggdrasil.runtime import snapshot
 from yggdrasil.sandbox import Session, manager
+from yggdrasil.schema import BotReply, reply_format
 from yggdrasil.settings import Settings
 from yggdrasil.transcript import store as transcripts
 from yggdrasil.transcript.capture import TranscriptRecorder
@@ -540,7 +540,7 @@ class Invocator:
         if blocked is not None:
             await self._status(self.settings.interaction.review_emoji)
             if self.settings.moderation.notify_admins_on_input_block:
-                from yggdrasil.moderation.review import notify_admins
+                from yggdrasil.delivery.notify import notify_admins
 
                 cats = ",".join(blocked.categories)
                 await notify_admins(

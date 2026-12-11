@@ -12,11 +12,10 @@ import pytest
 from tests.support.agent import run_ctx
 from tests.support.files import colors, png
 from tests.support.qq import FakeQQ
+from yggdrasil import media as media_mod
 from yggdrasil import relay
 from yggdrasil.agent import bridge
-from yggdrasil.agent import media as media_mod
 from yggdrasil.agent.deps import Handles
-from yggdrasil.agent.schema import BotReply, Section
 from yggdrasil.agent.tools import attachments, images
 from yggdrasil.agent.tools.sandbox import sh
 from yggdrasil.config import APP_CONFIG
@@ -27,6 +26,7 @@ from yggdrasil.relay.server import Relay
 from yggdrasil.runtime import Snapshot
 from yggdrasil.sandbox.backend import ExecResult
 from yggdrasil.sandbox.job_model import Job, job_key
+from yggdrasil.schema import BotReply, Section
 from yggdrasil.settings import Settings
 from yggdrasil.tools import web
 from yggdrasil.tools.web.model import ImageLink

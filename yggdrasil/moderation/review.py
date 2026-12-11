@@ -10,8 +10,6 @@ from uuid import UUID
 
 from sqlalchemy import func, select, update
 
-from yggdrasil.agent.schema import BotReply
-from yggdrasil.bot.state import identity
 from yggdrasil.core.log import LOGGER
 from yggdrasil.db.models import Invocation, ReviewItem
 from yggdrasil.db.session import get_session
@@ -22,7 +20,9 @@ from yggdrasil.people import member_label
 from yggdrasil.qq import segments as seg
 from yggdrasil.qq.client import QQ, connected
 from yggdrasil.qq.model import Node
+from yggdrasil.qq.state import identity
 from yggdrasil.runtime import snapshot
+from yggdrasil.schema import BotReply
 
 pending_count = 0
 
@@ -36,14 +36,6 @@ def parse_review_id(raw: str) -> int:
     if not raw.isdigit():
         raise ReviewError(f"无效的审核编号：{raw}")
     return int(raw)
-
-
-async def notify_admins(qq: QQ, text: str) -> None:
-    for uid in snapshot().superusers:
-        try:
-            await qq.send(group_id=None, user_id=uid, segments=[seg.text(text)])
-        except Exception as e:
-            LOGGER.warning("notify admin {} failed: {}", uid, e)
 
 
 async def create_review(

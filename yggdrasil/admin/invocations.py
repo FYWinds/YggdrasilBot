@@ -12,11 +12,11 @@ from sqlalchemy import func, select
 
 from yggdrasil.admin import transcripts
 from yggdrasil.admin.common import Page, VerdictOut, not_found
-from yggdrasil.agent.schema import BotReply, OpsReply
 from yggdrasil.config import APP_CONFIG
 from yggdrasil.db.models import Invocation, ModerationResult
 from yggdrasil.db.session import get_session
 from yggdrasil.people import names_in_groups
+from yggdrasil.schema import BotReply, OpsReply
 from yggdrasil.transcript import store
 from yggdrasil.transcript.schema import Entry, TextPart
 

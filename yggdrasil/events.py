@@ -17,13 +17,13 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, update
 
-from yggdrasil.bot import state as bot_state
 from yggdrasil.core.log import LOGGER
 from yggdrasil.core.metrics import BOT_EVENTS
 from yggdrasil.db.models import BotEvent
 from yggdrasil.db.session import get_session
 from yggdrasil.people import member_label
 from yggdrasil.qq import client as qq_client
+from yggdrasil.qq import state as bot_state
 from yggdrasil.qq.client import QQ
 from yggdrasil.qq.model import Observed, Protocol, QQError
 from yggdrasil.runtime import snapshot
@@ -67,7 +67,7 @@ async def handle(qq: QQ, o: Observed) -> None:
 
 
 async def _apply_policy(qq: QQ, event_id: int, o: Observed) -> None:
-    from yggdrasil.moderation.review import notify_admins
+    from yggdrasil.delivery.notify import notify_admins
 
     snap = snapshot()
     cfg = snap.settings(None).events

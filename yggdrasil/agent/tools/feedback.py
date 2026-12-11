@@ -22,7 +22,7 @@ from yggdrasil.agent.deps import Deps
 from yggdrasil.agent.tools.base import chat_tool
 from yggdrasil.db.models import Feedback, Message
 from yggdrasil.db.session import get_session
-from yggdrasil.moderation.review import notify_admins
+from yggdrasil.delivery.notify import notify_admins
 from yggdrasil.tools.errors import ToolError
 
 type Kind = Literal["bug", "answer", "wish", "praise", "other"]

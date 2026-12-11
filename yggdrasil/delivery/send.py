@@ -4,9 +4,9 @@ drops a message. Merged forwards are sent by ``delivery.forward``."""
 import base64
 from datetime import UTC, datetime
 
-from yggdrasil.agent.media import media_type
 from yggdrasil.core.log import LOGGER
 from yggdrasil.ingest.writer import WRITER, IncomingMessage
+from yggdrasil.media import media_type
 from yggdrasil.qq import segments as seg
 from yggdrasil.qq.client import QQ
 from yggdrasil.qq.model import Dropped, QQError, Unconfirmed

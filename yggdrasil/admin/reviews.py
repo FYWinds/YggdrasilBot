@@ -10,9 +10,9 @@ from sqlalchemy import func, select
 
 from yggdrasil.admin.auth import Actor
 from yggdrasil.admin.common import Page, VerdictOut, change, conflict, unavailable
-from yggdrasil.agent.schema import BotReply
 from yggdrasil.db.models import ReviewItem
 from yggdrasil.db.session import get_session
+from yggdrasil.schema import BotReply
 
 router = APIRouter(prefix="/reviews", tags=["reviews"])
 

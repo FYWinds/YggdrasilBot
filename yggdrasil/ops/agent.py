@@ -16,9 +16,6 @@ from pydantic_ai.usage import RunUsage, UsageLimits
 
 from yggdrasil.agent.context import BuiltContext, quoted_message, trigger_message
 from yggdrasil.agent.deps import Handles
-from yggdrasil.agent.media import keep_context_images
-from yggdrasil.agent.schema import OpsReply
-from yggdrasil.bot.state import identity
 from yggdrasil.core.log import LOGGER
 from yggdrasil.core.metrics import INVOCATION_DURATION, INVOCATIONS
 from yggdrasil.core.telemetry import TRACER, current_trace_id
@@ -29,14 +26,16 @@ from yggdrasil.ingest.normalize import normalize
 from yggdrasil.llm.errors import describe
 from yggdrasil.llm.registry import TaskNotConfigured, chat_model, record_usage
 from yggdrasil.llm.streaming import drain_events
+from yggdrasil.media import inline_images, keep_context_images
 from yggdrasil.ops import panel
 from yggdrasil.ops.tools import OpsDeps, QuotedMessage, ops_tools
 from yggdrasil.people import People, resolve
-from yggdrasil.pipeline.prompt import inline_images
 from yggdrasil.prompts import render
 from yggdrasil.qq.client import QQ
 from yggdrasil.qq.model import Incoming, Message
+from yggdrasil.qq.state import identity
 from yggdrasil.runtime import snapshot
+from yggdrasil.schema import OpsReply
 from yggdrasil.settings import InteractionSettings
 from yggdrasil.transcript import store as transcripts
 from yggdrasil.transcript.capture import TranscriptRecorder

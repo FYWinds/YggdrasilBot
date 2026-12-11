@@ -12,13 +12,11 @@ from pydantic_ai import Tool
 from pydantic_ai.usage import RunUsage
 
 from yggdrasil.agent.deps import Deps, Handles
-from yggdrasil.agent.schema import BotReply
 from yggdrasil.agent.skills import draw, skill_names, skills_for
 from yggdrasil.agent.tools import sandbox as sandbox_tools
 from yggdrasil.agent.tools import suite_enabled, tool_names, tools_for
 from yggdrasil.agent.tools.images import MAX_IMAGES, attach_image
 from yggdrasil.agent.tools.jobs import JOB_CONTROL_TOOLS, jobs
-from yggdrasil.bot.state import identity
 from yggdrasil.core.log import LOGGER
 from yggdrasil.delivery.send import send_text
 from yggdrasil.llm.registry import TaskNotConfigured, chat_model
@@ -29,9 +27,11 @@ from yggdrasil.pipeline.invoke import Invocator
 from yggdrasil.pipeline.prompt import instructions, workspace_rules
 from yggdrasil.qq import client as qq_client
 from yggdrasil.qq.client import QQ
+from yggdrasil.qq.state import identity
 from yggdrasil.runtime import snapshot
 from yggdrasil.sandbox import SandboxError, manager
 from yggdrasil.sandbox.job_model import KIND_TEXT, STATUS_TEXT, Job, ReportDeferred, fmt_duration
+from yggdrasil.schema import BotReply
 from yggdrasil.settings import Settings
 from yggdrasil.tools.errors import ToolError
 

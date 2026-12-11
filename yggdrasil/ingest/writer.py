@@ -8,14 +8,15 @@ error (it can never be stored, and kept at the head of the queue it stopped inge
 
 import asyncio
 import re
-from collections import Counter
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import func, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from yggdrasil.core.log import LOGGER
 from yggdrasil.core.metrics import MESSAGES_DROPPED, MESSAGES_INGESTED
@@ -23,7 +24,9 @@ from yggdrasil.db.models import Message, UserAlias
 from yggdrasil.db.partitions import confirm_months, ensure_month
 from yggdrasil.db.session import get_session
 from yggdrasil.ingest.normalize import normalize
-from yggdrasil.stickers.collect import COLLECTOR, PendingFetch, Sighting, UsageKey, record, sighting
+
+type PostCommit = Callable[[], None]
+type FlushHook = Callable[[AsyncSession, list["IncomingMessage"]], Awaitable[PostCommit | None]]
 
 
 @dataclass(slots=True)
@@ -66,12 +69,25 @@ def _kind(segments: list[dict[str, Any]]) -> str:
 
 
 class IngestWriter:
-    def __init__(self, flush_interval: float = 1.0, max_batch: int = 200) -> None:
+    def __init__(
+        self, flush_interval: float = 1.0, max_batch: int = 200, *, hooks: Sequence[FlushHook] | None = None
+    ) -> None:
         self._queue: list[IncomingMessage] = []
         self._lock = asyncio.Lock()
         self._wake = asyncio.Event()
         self._flush_interval = flush_interval
         self._max_batch = max_batch
+        self._hooks: list[FlushHook] = list(hooks or ())
+
+    def register_hook(self, hook: FlushHook) -> None:
+        """Register a flush hook run inside the write transaction, returning an optional post-commit callback."""
+        if hook not in self._hooks:
+            self._hooks.append(hook)
+
+    def reset(self) -> None:
+        """Drop any queued messages without writing (for test isolation)."""
+        self._queue.clear()
+        self._wake.clear()
 
     def submit(self, msg: IncomingMessage) -> None:
         self._queue.append(msg)
@@ -139,13 +155,12 @@ class IngestWriter:
             LOGGER.warning("flush before a read failed, reading what is stored: {!r}", e)
 
     async def _write(self, batch: list[IncomingMessage]) -> None:
-        rows, aliases = [], {}
-        stickers: dict[tuple[str, str], Sighting] = {}
-        sticker_usage = Counter[UsageKey]()
+        rows, aliases, cleaned = [], {}, []
         for m in batch:
             segments = strip_nul(m.segments)
             norm = normalize(segments)
             name = clean_sender_name(m.sender_name)
+            cleaned.append(replace(m, segments=segments, sender_name=name))
             rows.append(
                 {
                     "sent_at": m.sent_at,
@@ -162,12 +177,7 @@ class IngestWriter:
             )
             if name and not m.is_self:
                 aliases[(m.group_id, m.user_id, name)] = m.sent_at
-            if not m.is_self:
-                for segment in segments:
-                    if (s := sighting(segment)) is not None:
-                        stickers[s.kind, s.ref] = s
-                        sticker_usage[s.kind, s.ref, m.group_id] += 1
-        pending: list[PendingFetch] = []
+        after: list[PostCommit] = []
         async with get_session() as session:
             conn = await session.connection()
             months = {r["sent_at"].replace(day=1, hour=0, minute=0, second=0, microsecond=0) for r in rows}
@@ -182,10 +192,12 @@ class IngestWriter:
                         index_elements=["group_id", "user_id", "name"], set_={"last_seen": stmt.excluded.last_seen}
                     )
                 )
-            if stickers:
-                pending = await record(session, stickers, sticker_usage)
+            for hook in self._hooks:
+                if (cb := await hook(session, cleaned)) is not None:
+                    after.append(cb)
         confirm_months(made)  # only now: a rolled-back transaction takes the new partition with it
-        COLLECTOR.schedule(pending)
+        for cb in after:
+            cb()
 
     async def mark_recalled(self, group_id: int, qq_message_id: int) -> None:
         await self.flush()

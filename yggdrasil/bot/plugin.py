@@ -17,13 +17,13 @@ from nonebot.message import event_preprocessor
 from nonebot.plugin import PluginMetadata
 
 from yggdrasil.backfill import request_backfill
-from yggdrasil.bot import state as bot_state
-from yggdrasil.bot.inflight import spawn as _spawn
+from yggdrasil.core.inflight import spawn as _spawn
 from yggdrasil.core.log import LOGGER
 from yggdrasil.core.metrics import INVOCATIONS, TRIGGERS_MATCHED
 from yggdrasil.delivery.send import react
 from yggdrasil.ingest.writer import WRITER, IncomingMessage
 from yggdrasil.pipeline import ratelimit, recalls
+from yggdrasil.qq import state as bot_state
 from yggdrasil.qq.client import QQ, client
 from yggdrasil.qq.model import Incoming
 from yggdrasil.runtime import snapshot

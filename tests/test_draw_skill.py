@@ -13,11 +13,11 @@ from tests.support.agent import run_ctx
 from tests.support.groups import fresh_group
 from tests.support.qq import FakeQQ, incoming
 from yggdrasil.agent.deps import Deps
-from yggdrasil.agent.schema import PLAIN_MAX_CHARS, PLAIN_MAX_IMAGES, BotReply, Section, SourceRef, reply_format
 from yggdrasil.agent.skills import draw, skills_for
 from yggdrasil.agent.tools import tools_for
 from yggdrasil.llm.registry import ResolvedModel
 from yggdrasil.pipeline import invoke
+from yggdrasil.schema import PLAIN_MAX_CHARS, PLAIN_MAX_IMAGES, BotReply, Section, SourceRef, reply_format
 from yggdrasil.settings import Settings
 from yggdrasil.triggers.index import Resolved
 

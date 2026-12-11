@@ -33,7 +33,7 @@ from yggdrasil.db.models import (
 )
 from yggdrasil.db.session import get_session
 from yggdrasil.kv import redis_client
-from yggdrasil.llm.catalog import ModelCaps
+from yggdrasil.schema import ModelCaps
 from yggdrasil.settings import Settings, effective_settings
 
 CHANNEL = "ygg:config"

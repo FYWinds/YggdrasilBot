@@ -9,8 +9,8 @@ from sqlalchemy import update
 
 from yggdrasil.db.models import Invocation, ModerationResult
 from yggdrasil.db.session import get_session
-from yggdrasil.delivery.forward import META_TITLE
 from yggdrasil.moderation.guard import Verdict
+from yggdrasil.schema import META_TITLE
 
 
 @dataclass

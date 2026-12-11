@@ -23,7 +23,6 @@ from tests.support.groups import fresh_group
 from tests.support.models import prompt_of, streaming_model
 from tests.support.qq import FakeQQ, incoming
 from yggdrasil.agent.deps import Handles
-from yggdrasil.agent.schema import BotReply
 from yggdrasil.agent.skills import qq as qq_skill
 from yggdrasil.db.models import Invocation, InvocationSession
 from yggdrasil.db.session import get_session
@@ -33,6 +32,7 @@ from yggdrasil.pipeline import invoke
 from yggdrasil.pipeline import session as sessions
 from yggdrasil.qq.model import Login, Message, Sender, Sent
 from yggdrasil.qq.segments import text as text_seg
+from yggdrasil.schema import BotReply
 from yggdrasil.settings import Settings
 from yggdrasil.transcript import store as transcripts
 from yggdrasil.transcript.capture import TranscriptRecorder, entries

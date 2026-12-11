@@ -21,7 +21,6 @@ from pydantic_ai.usage import RequestUsage
 from sqlalchemy import update
 
 from yggdrasil.agent.context import build_context
-from yggdrasil.agent.schema import BotReply, OpsReply
 from yggdrasil.db.models import Invocation, Message, ModerationResult, Transcript
 from yggdrasil.db.session import get_session
 from yggdrasil.devtools.seed.chat import Chat, bot_message, sender_label, text_segment
@@ -35,6 +34,7 @@ from yggdrasil.people import self_label
 from yggdrasil.prompts import render
 from yggdrasil.qq import model as qq
 from yggdrasil.sandbox.job_model import Job
+from yggdrasil.schema import BotReply, OpsReply
 from yggdrasil.settings import Settings
 from yggdrasil.transcript import store
 from yggdrasil.transcript.capture import TranscriptRecorder

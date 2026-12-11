@@ -20,13 +20,13 @@ from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from tests.support.db import embed_space, unit_vector
-from yggdrasil import kv, runtime
-from yggdrasil.agent import media
+from yggdrasil import kv, media, runtime
 from yggdrasil.config import APP_CONFIG, DB_CONFIG
 from yggdrasil.db import session
 from yggdrasil.delivery import send
 from yggdrasil.ingest.writer import WRITER, IncomingMessage
 from yggdrasil.llm import registry
+from yggdrasil.qq import state as qq_state
 
 TEST_DB = os.environ.get("YGG_TEST_DB") == "1"
 # Tagged on every connection the suite opens, so a test counting connections skips a bot sharing the database.
@@ -150,6 +150,16 @@ def _redis() -> Iterator[fakeredis.FakeAsyncRedis]:
 @pytest.fixture(autouse=True)
 def _empty_redis() -> None:
     fakeredis.FakeRedis(server=_REDIS).flushall()
+
+
+@pytest.fixture(autouse=True)
+def _reset_process_state() -> Iterator[None]:
+    """Reset process-global ingest queue and QQ connection state between tests (M40)."""
+    WRITER.reset()
+    qq_state.reset()
+    yield
+    WRITER.reset()
+    qq_state.reset()
 
 
 @pytest.fixture
