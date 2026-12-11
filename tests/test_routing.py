@@ -18,7 +18,7 @@ from yggdrasil.ingest.writer import IncomingMessage
 from yggdrasil.moderation import review
 from yggdrasil.ops import agent as ops_agent
 from yggdrasil.pipeline import invoke
-from yggdrasil.qq.model import Login
+from yggdrasil.qq.model import Login, QQError
 from yggdrasil.runtime import GroupInfo, Snapshot, TriggerRule
 from yggdrasil.triggers.index import Resolved
 
@@ -69,7 +69,8 @@ async def test_the_request_reaches_the_run_as_written(
         runs.append((handler, request))
 
     monkeypatch.setattr(invoke, "run", run)
-    qq = FakeQQ(self_id=SELF)
+    # The sender is looked up once per process to tell bots from people (``triggers.bots``); here QQ can't say.
+    qq = FakeQQ({"member": QQError("no member info")}, self_id=SELF)
     m = incoming(said, group_id=GROUP, user_id=MEMBER, self_id=SELF)
 
     resolved = await plugin.dispatch(qq, m)
