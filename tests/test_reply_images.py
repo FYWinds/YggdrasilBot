@@ -105,7 +105,7 @@ class Run:
     def _never(self, _messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
         raise AssertionError("runs stream")
 
-    async def execute(self, inv: invoke.Invocator, deps: Deps) -> str:
+    async def execute(self, inv: invoke.Invocator | report.ReportInvocator, deps: Deps) -> str:
         model = FunctionModel(self._never, stream_function=self._stream)
         resolved = ResolvedModel("chat", model, {}, UsageLimits(), "test")
         agent = inv._agent(  # pyright: ignore[reportPrivateUsage]

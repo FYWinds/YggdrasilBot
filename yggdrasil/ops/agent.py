@@ -1,34 +1,29 @@
 """The ops agent: a superuser's natural-language admin instruction, carried out with ops tools.
 
-Entry points: ``@bot ops <instruction>`` (``ops <instruction>`` in private; trigger ``admin.ops``), and a private
-「同意」/「拒绝」 that is not a review command (it answers a request notice).
+Composes :class:`RunExecutor` directly (live ``running`` row, recall cancellation, soft :class:`ToolBudget` so hitting
+the tool budget degrades into an answer rather than crashing after writes, and partial-action error reporting).
 """
 
-import contextlib
 import secrets
-import time
 from datetime import datetime
-from typing import Literal
+from typing import Literal, cast
 
-from opentelemetry import trace
 from pydantic_ai import Agent
-from pydantic_ai.usage import RunUsage, UsageLimits
+from pydantic_ai.usage import UsageLimits
 
+from yggdrasil.agent.budget import ToolBudget
 from yggdrasil.agent.context import BuiltContext, quoted_message, trigger_message
-from yggdrasil.agent.deps import Handles
+from yggdrasil.agent.deps import Deps, Handles, OpsState, QuotedMessage
 from yggdrasil.core.log import LOGGER
-from yggdrasil.core.metrics import INVOCATION_DURATION, INVOCATIONS
-from yggdrasil.core.telemetry import TRACER, current_trace_id
-from yggdrasil.db.models import Invocation
-from yggdrasil.db.session import get_session
-from yggdrasil.delivery.send import react, send_text
+from yggdrasil.delivery.send import send_text
+from yggdrasil.execution import recalls
+from yggdrasil.execution.runner import RunExecutor, RunPorts, RunSpec
 from yggdrasil.ingest.normalize import normalize
 from yggdrasil.llm.errors import describe
-from yggdrasil.llm.registry import TaskNotConfigured, chat_model, record_usage
-from yggdrasil.llm.streaming import drain_events
-from yggdrasil.media import inline_images, keep_context_images
+from yggdrasil.llm.registry import TaskNotConfigured, chat_model
+from yggdrasil.media import inline_images
 from yggdrasil.ops import panel
-from yggdrasil.ops.tools import OpsDeps, QuotedMessage, ops_tools
+from yggdrasil.ops.tools import ops_tools
 from yggdrasil.people import People, resolve
 from yggdrasil.prompts import render
 from yggdrasil.qq.client import QQ
@@ -37,18 +32,15 @@ from yggdrasil.qq.state import identity
 from yggdrasil.runtime import snapshot
 from yggdrasil.schema import OpsReply
 from yggdrasil.settings import InteractionSettings
-from yggdrasil.transcript import store as transcripts
-from yggdrasil.transcript.capture import TranscriptRecorder
-from yggdrasil.transcript.notes import TraceNotes
 from yggdrasil.transcript.schema import QQContextDisplay, QQMessage
 
-Outcome = Literal["done", "reply", "failed"]
+Outcome = Literal["done", "reply", "failed", "cancelled"]
 
 
-async def _read(incoming: Incoming, instruction: str, deps: OpsDeps, nonce: str) -> BuiltContext:
-    """The user turn, read the way a chat request is (``agent.context``): mentions as ``名字(QQ)``, the attachments
-    of the quoted message and of the instruction as handles in ``deps.handles``, all of them in focus so their
-    pictures can be attached. Sets ``deps.quoted``."""
+async def _read(incoming: Incoming, instruction: str, deps: Deps, nonce: str) -> BuiltContext:
+    """Read the trigger + quoted message the way a chat request is read; populates ``deps.ops.quoted``."""
+    ops = deps.ops
+    assert ops is not None
     bot_name = deps.settings.persona.name
     trigger, quoted = trigger_message(incoming, deps.self_id), await quoted_message(incoming, deps.self_id)
     shown = [m for m in (quoted, trigger) if m is not None]
@@ -65,12 +57,11 @@ async def _read(incoming: Incoming, instruction: str, deps: OpsDeps, nonce: str)
         people = People(bot_name, self_ids=frozenset({deps.self_id}))
     if quoted is not None:
         text = normalize(quoted.segments, people.mention).text + deps.handles.register(quoted.segments, urls=True)
-        deps.quoted = QuotedMessage(quoted.qq_message_id, quoted.is_self, text)
-    # Without words after the command the whole message is the instruction, as a chat request is.
+        ops.quoted = QuotedMessage(quoted.qq_message_id, quoted.is_self, text)
     words = people.mentions(instruction).strip() or normalize(trigger.segments, people.mention).text
     asked = words + deps.handles.register(trigger.segments, urls=True)
     return BuiltContext(
-        _prompt(asked, deps.quoted, deps.held, nonce),
+        _prompt(asked, ops.quoted, ops.held, nonce),
         quoted or trigger,
         trigger,
         deps.handles,
@@ -110,7 +101,13 @@ def _prompt(instruction: str, quoted: QuotedMessage | None, held: str | None, no
     return "\n\n".join(parts)
 
 
-async def run_ops(qq: QQ, incoming: Incoming, instruction: str) -> Outcome:
+async def run_ops(
+    qq: QQ,
+    incoming: Incoming,
+    instruction: str,
+    *,
+    ports: RunPorts | None = None,
+) -> Outcome:
     """Carry out one superuser instruction; anyone else is ignored."""
     snap = snapshot()
     group_id = incoming.group_id
@@ -123,33 +120,53 @@ async def run_ops(qq: QQ, incoming: Incoming, instruction: str) -> Outcome:
         await _send(qq, incoming, "ops 任务还没有配置模型，先在控制台的模型路由里配置。")
         return "failed"
 
-    started = time.perf_counter()
     ident = await identity(qq)
-    deps = OpsDeps(
-        qq, group_id, incoming.user_id, settings, Handles(), "ops", self_id=ident.self_id, bot_nickname=ident.nickname
-    )
-    if "确认" in instruction:  # only then may this run carry out the call an earlier one put on hold
-        deps.held = await panel.held(incoming.user_id)
-    deps.notes = TraceNotes(full=settings.privacy.capture_llm_content, bot=(ident.self_id, settings.persona.name))
-    if deps.notes.full:
-        deps.notes.context = _display(incoming)
-    recorder = TranscriptRecorder()
-    nonce = secrets.token_hex(3)
+    held = await panel.held(incoming.user_id) if "确认" in instruction else None
     group = snap.groups.get(group_id) if group_id is not None else None
-    outcome: Outcome = "failed"
-    reply: OpsReply | None = None
-    error: str | None = None
-    usage = RunUsage()  # filled in place, so a failed run still reports what it spent
-    with TRACER.start_as_current_span("ygg.invocation ops", kind=trace.SpanKind.SERVER) as span:
-        trace_id = current_trace_id()
-        try:
-            await react(qq, group_id, incoming.message_id, settings.interaction.received_emoji)
-            # Before the agent: which tools it gets depends on what was read (``deps.quoted``).
+
+    with recalls.watch(group_id, incoming.message_id) as watch:
+        executor = RunExecutor(
+            qq,
+            "ops",
+            settings,
+            group_id,
+            user_id=incoming.user_id,
+            trigger_message_id=incoming.message_id,
+            watch=watch,
+            ports=ports,
+            billable_tokens=lambda: 0,
+        )
+        executor.notes.bot = (ident.self_id, settings.persona.name)
+        if executor.notes.full:
+            executor.notes.context = _display(incoming)
+        deps = Deps(
+            qq,
+            group_id,
+            incoming.user_id,
+            settings,
+            Handles(),
+            "ops",
+            self_id=ident.self_id,
+            trigger_message_id=incoming.message_id,
+            request_text=instruction,
+            notes=executor.notes,
+            ops=OpsState(held=held),
+        )
+
+        async def _body() -> str:
+            invocation_id = await executor.start_row(instruction)
+            deps.invocation_id = str(invocation_id)
+            nonce = secrets.token_hex(3)
+            # Before building the agent: which tools it gets depends on what was read (``deps.ops.quoted``).
             asked = await _read(incoming, instruction, deps, nonce)
-            agent: Agent[OpsDeps, OpsReply] = Agent(
+            # M8: soft ToolBudget instead of a hard tool_calls_limit so the model reports what it already did.
+            req_limit = resolved.limits.request_limit or 10
+            call_limit = resolved.limits.tool_calls_limit or 12
+            budget = ToolBudget(requests=req_limit, tool_calls=call_limit)
+            agent: Agent[Deps, OpsReply] = Agent(
                 resolved.model,
                 output_type=OpsReply,
-                deps_type=OpsDeps,
+                deps_type=Deps,
                 instructions=render(
                     "ops_system",
                     now=datetime.now().astimezone().strftime("%Y-%m-%d %H:%M %A"),
@@ -167,79 +184,61 @@ async def run_ops(qq: QQ, incoming: Incoming, instruction: str) -> Outcome:
                 ),
                 tools=ops_tools(deps),
                 name="ops",
-                capabilities=[recorder],
+                capabilities=[executor.recorder, budget],
                 retries=2,
             )
-            result = await agent.run(
-                await inline_images(
-                    asked, qq, group_id, incoming.user_id, "ops", settings.context.inline_images, deps.notes
-                ),
-                deps=deps,
-                model_settings=resolved.settings,
-                usage_limits=resolved.limits,
-                usage=usage,
-                event_stream_handler=drain_events,
+            prompt = await inline_images(
+                asked, qq, group_id, incoming.user_id, "ops", settings.context.inline_images, deps.notes
             )
-            reply = result.output
-            outcome = await _deliver(qq, incoming, reply, deps, settings.interaction)
-        except Exception as e:
-            error = describe(e)[:1000]
-            LOGGER.exception("ops run failed")
-            span.record_exception(e)
+            outcome = await executor.execute(
+                RunSpec(
+                    agent=agent,
+                    prompt=prompt,
+                    deps=deps,
+                    model=resolved,
+                    limits=UsageLimits(request_limit=budget.requests),
+                    mod_text=None,
+                )
+            )
+            if outcome.kind == "recalled":
+                return "cancelled"
+            assert outcome.result is not None
+            reply = outcome.result.output
+            result_status = await _deliver(executor, incoming, reply, deps, settings.interaction)
+            await executor.finish(result_status, None, reply=reply.model_dump())
+            return result_status
+
+        async def _on_error(exc: Exception) -> None:
+            error = describe(exc)[:300]
+            # M8: if writes already succeeded before the failure, tell the superuser explicitly.
+            done = "；".join(deps.actions)
+            if done:
+                LOGGER.warning("ops run failed after partial actions: {}", done)
             if group_id is not None:
-                await react(qq, group_id, incoming.message_id, settings.interaction.failure_emoji)
+                await executor.status_react(settings.interaction.failure_emoji)
+                if done:
+                    await _send(qq, incoming, f"出错了（已完成：{done}）：{error}")
             else:
-                await _send(qq, incoming, f"出错了：{error[:300]}")
-        span.set_attribute("ygg.status", outcome)
-    record_usage(
-        "ops",
-        resolved.label,
-        input_tokens=usage.input_tokens,
-        output_tokens=usage.output_tokens,
-        cached=usage.cache_read_tokens,
-    )
-    elapsed = time.perf_counter() - started
-    INVOCATIONS.add(1, {"handler": "ops", "outcome": outcome})
-    INVOCATION_DURATION.record(elapsed, {"handler": "ops"})
-    async with get_session() as s:
-        row = Invocation(
-            group_id=group_id,
-            user_id=incoming.user_id,
-            handler="ops",
-            trigger_qq_message_id=incoming.message_id,
-            request_text=instruction[:2000],
-            status=outcome,
-            models=[resolved.label],
-            tool_calls=dict(deps.tool_counts),
-            tokens_in=usage.input_tokens,
-            tokens_out=usage.output_tokens,
-            tokens_cached=usage.cache_read_tokens,
-            duration_ms=int(elapsed * 1000),
-            reply=reply.model_dump() if reply else None,
-            trace_id=trace_id,
-            error=error,
-        )
-        s.add(row)
-        await s.flush()
-        invocation_id = row.id
-    if recorder.history or recorder.tools:
-        with contextlib.suppress(Exception):
-            await keep_context_images(qq, group_id, incoming.user_id, deps.notes)
-        await transcripts.save_invocation(invocation_id, recorder, deps.notes, group_id)
-    return outcome
+                suffix = f"\n已完成：{done}" if done else ""
+                await _send(qq, incoming, f"出错了：{error}{suffix}")
+
+        status = await executor.run(_body, on_error=_on_error, slow_timer=False)
+        return cast(Outcome, status)
 
 
-async def _deliver(qq: QQ, incoming: Incoming, reply: OpsReply, deps: OpsDeps, cfg: InteractionSettings) -> Outcome:
+async def _deliver(
+    executor: RunExecutor, incoming: Incoming, reply: OpsReply, deps: Deps, cfg: InteractionSettings
+) -> Literal["done", "reply"]:
     in_group = incoming.group_id is not None
     text = (reply.text or "").strip()
     if not in_group and not text:
         # No reactions in private chats: say what was done instead.
         text = "；".join(deps.actions) if deps.actions else "没有需要做的操作。"
     if text and (reply.mode == "reply" or not in_group):
-        await _send(qq, incoming, text)
+        await _send(executor.qq, incoming, text)
         return "reply"
     # done (or an empty reply): the reaction is the whole answer
-    await react(qq, incoming.group_id, incoming.message_id, cfg.action_emoji if deps.actions else cfg.silent_emoji)
+    await executor.status_react(cfg.action_emoji if deps.actions else cfg.silent_emoji)
     return "done"
 
 

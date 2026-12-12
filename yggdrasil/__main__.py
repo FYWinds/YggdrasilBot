@@ -202,6 +202,7 @@ def main() -> None:
         from yggdrasil import runtime
         from yggdrasil.agent.bridge import register_bridge
         from yggdrasil.db.session import init_engine
+        from yggdrasil.execution.record import fail_stale_running
         from yggdrasil.ingest.writer import WRITER
         from yggdrasil.moderation.review import expire_loop
         from yggdrasil.pipeline import ratelimit
@@ -217,6 +218,8 @@ def main() -> None:
         init_engine(statement_timeout_ms=DB_CONFIG.bot_statement_timeout_ms)
         await wait_for_dependencies()
         await seed_defaults()
+        if stale := await fail_stale_running():
+            LOGGER.warning("marked {} orphaned running invocation(s) as failed", stale)
         snap = await runtime.load()
         WRITER.register_hook(sticker_collect.ingest_hook)
         register_bridge()

@@ -278,7 +278,7 @@ async def build_context(
 ) -> BuiltContext:
     """``workspace``: this run has the sandbox suite, so list the group's workspaces (the model picks one).
     ``recall``: the request replies to one of the bot's messages, and whether the speaker may have it recalled.
-    ``held``: the management calls waiting for the requester's confirmation (``agent.skills.ops``)."""
+    ``held``: the management calls waiting for the requester's confirmation (``ops.skill``)."""
     from yggdrasil.memory import search
 
     handles = Handles()

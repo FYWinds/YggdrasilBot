@@ -1,8 +1,7 @@
 """AST-enforced package layering guard.
 
 Prevents dependency cycles and upward imports from regressing across refactors.
-As Phase 2 (config stores / memory mutations) and Phase 3 (execution kernel / ops skill) land,
-``_ALLOWED_TOP_SCCS`` and ``_ALLOWED_ALL_SCCS`` shrink to empty sets (zero cycles repo-wide).
+All top-level and function-scoped package SCC budgets are locked at zero (strict DAG repo-wide).
 """
 
 import ast
@@ -16,9 +15,9 @@ from yggdrasil.qq.model import Login, QQError
 _ROOT = Path(__file__).resolve().parents[1] / "yggdrasil"
 _SKIP_PARTS = frozenset({"_proto", "devtools", "__pycache__"})
 
-# Remaining known SCC to be eliminated in Phase 3 ({agent, ops}).
-_ALLOWED_TOP_SCCS: set[frozenset[str]] = {frozenset({"agent", "ops"})}
-_ALLOWED_ALL_SCCS: set[frozenset[str]] = {frozenset({"agent", "ops"})}
+# Zero-cycle DAG repo-wide (Phase 3 locked).
+_ALLOWED_TOP_SCCS: set[frozenset[str]] = set()
+_ALLOWED_ALL_SCCS: set[frozenset[str]] = set()
 
 
 def _scan_imports() -> tuple[set[str], dict[str, set[str]], dict[str, set[str]]]:
@@ -173,6 +172,11 @@ def test_phase1_layer_invariants_hold() -> None:
         f"stores leaked upward: {all_edges['stores'] & forbidden_for_stores}"
     )
     assert all_edges["audit"] <= {"core", "db", "runtime"}
+    # Phase 3 invariants: execution kernel sits strictly below ops and pipeline; agent never imports ops.
+    assert "ops" not in all_edges["agent"]
+    assert "ops" not in all_edges["execution"]
+    assert "pipeline" not in all_edges["execution"]
+    assert "bot" not in all_edges["execution"]
 
 
 async def test_qq_state_identity_does_not_cache_login_failure_fallback() -> None:

@@ -29,7 +29,7 @@ from pydantic_core import to_jsonable_python
 from sqlalchemy import func, select
 
 from yggdrasil import events
-from yggdrasil.agent.deps import Deps
+from yggdrasil.agent.deps import Deps, OpsState, QuotedMessage
 from yggdrasil.agent.tools import tools_for
 from yggdrasil.audit import DomainError, audited_write
 from yggdrasil.backfill import request_backfill
@@ -65,27 +65,25 @@ _UNDO_KEEP = 20
 _UNDO_TTL_S = 7 * 86400
 
 
-@dataclass
-class QuotedMessage:
-    qq_message_id: int
-    is_self: bool
-    text: str  # as the model reads it: mentions as 名字(QQ), attachments as handles
+def _ops(deps: Deps) -> OpsState:
+    """Return ``deps.ops``, creating a default ``OpsState`` when absent."""
+    if deps.ops is None:
+        deps.ops = OpsState()
+    return deps.ops
 
 
 @dataclass
 class OpsDeps(Deps):
-    """The deps of a chat run (the handles, settings and notes the reading tools work on are the same ones) with
-    what the management tools need. ``task`` is ``ops`` in an ops run."""
+    """Compatibility helper that constructs a ``Deps`` with ``OpsState`` pre-attached."""
 
     quoted: QuotedMessage | None = None
-    # What was waiting for this superuser's confirmation when the run began, if the request confirms.
     held: str | None = None
-    ask_first: bool = False  # a chat run: every call that changes something waits for the superuser's 确认
-    waiting: list[dict[str, Any]] = field(default_factory=list)  # the calls this run put on hold
+    ask_first: bool = False
+    waiting: list[dict[str, Any]] = field(default_factory=list)
 
-    @property
-    def actor(self) -> str:
-        return f"qq:{self.user_id}"
+    def __post_init__(self) -> None:
+        if self.ops is None:
+            self.ops = OpsState(quoted=self.quoted, held=self.held, ask_first=self.ask_first, waiting=self.waiting)
 
 
 # True while ``confirm_pending`` runs what the superuser confirmed. Per task, so a call the model makes beside
@@ -94,17 +92,18 @@ _CONFIRMED: ContextVar[bool] = ContextVar("ops_confirmed", default=False)
 _HOLDING = asyncio.Lock()
 
 
-def _ask_first(ctx: RunContext[OpsDeps]) -> bool:
+def _ask_first(ctx: RunContext[Deps]) -> bool:
     """Whether a call that changes something has to wait for the superuser's confirmation."""
-    return ctx.deps.ask_first and not _CONFIRMED.get()
+    return _ops(ctx.deps).ask_first and not _CONFIRMED.get()
 
 
-async def _hold(ctx: RunContext[OpsDeps], tool: str, args: dict[str, Any], what: str) -> str:
+async def _hold(ctx: RunContext[Deps], tool: str, args: dict[str, Any], what: str) -> str:
     """Write the call down instead of running it. A run's held calls wait together and replace what waited before."""
+    state = _ops(ctx.deps)
     async with _HOLDING:
-        ctx.deps.waiting.append({"tool": tool, "args": to_jsonable_python(args)})
-        await panel.hold(ctx.deps.user_id, json.dumps(ctx.deps.waiting, ensure_ascii=False))
-    if ctx.deps.ask_first:
+        state.waiting.append({"tool": tool, "args": to_jsonable_python(args)})
+        await panel.hold(ctx.deps.user_id, json.dumps(state.waiting, ensure_ascii=False))
+    if state.ask_first:
         say, how = "在回答里", "回复你这条回答说「确认」（或者 @ 你说「确认」）"
     else:
         say, how = "用 mode=reply ", "发「ops 确认」"
@@ -115,7 +114,7 @@ async def _hold(ctx: RunContext[OpsDeps], tool: str, args: dict[str, Any], what:
 
 
 async def _labeler(
-    ctx: RunContext[OpsDeps], pairs: list[tuple[int | None, int | None]]
+    ctx: RunContext[Deps], pairs: list[tuple[int | None, int | None]]
 ) -> Callable[[int | None, int | None], str | int | None]:
     """``名字(QQ)`` for users in listed rows (one alias lookup); the bot itself as ``{bot_name}(你)``."""
     names = await names_in_groups(pairs)
@@ -132,7 +131,9 @@ async def _labeler(
     return who
 
 
-def _op[**P](name: str, *, write: bool = False) -> Callable[[Callable[P, Awaitable[str]]], Callable[P, Awaitable[str]]]:
+def _op[**P](
+    name: str, *, write: bool = False, hold_self: bool = False
+) -> Callable[[Callable[P, Awaitable[str]]], Callable[P, Awaitable[str]]]:
     def deco(fn: Callable[P, Awaitable[str]]) -> Callable[P, Awaitable[str]]:
         @wraps(fn)
         async def wrapper(*args: P.args, **kwargs: P.kwargs) -> str:
@@ -143,11 +144,11 @@ def _op[**P](name: str, *, write: bool = False) -> Callable[[Callable[P, Awaitab
             try:
                 if ctx.deps.user_id not in snapshot().superusers:
                     raise ToolError("只有超级管理员能用管理工具")
-                if write and _ask_first(ctx):
+                if write and not hold_self and _ask_first(ctx):
                     asked = inspect.signature(fn).bind(*args, **kwargs).arguments
                     return await _hold(ctx, name, dict(list(asked.items())[1:]), name)
                 result = await fn(*args, **kwargs)
-                if write:
+                if write and not result.startswith("[待确认]"):
                     ctx.deps.actions.append(result)
                 return result
             except DomainError as e:
@@ -176,8 +177,10 @@ def _op[**P](name: str, *, write: bool = False) -> Callable[[Callable[P, Awaitab
                 LOGGER.opt(exception=e).warning("ops tool {} failed", name)
                 return f"[失败] {type(e).__name__}: {str(e)[:300]}"
             finally:
+                elapsed = time.perf_counter() - started
+                ctx.deps.tool_seconds[name] += elapsed
                 TOOL_CALLS.add(1, {"tool": f"ops.{name}", "outcome": outcome})
-                TOOL_DURATION.record(time.perf_counter() - started, {"tool": f"ops.{name}"})
+                TOOL_DURATION.record(elapsed, {"tool": f"ops.{name}"})
 
         return wrapper
 
@@ -208,7 +211,7 @@ def _undo_key(user_id: int) -> str:
     return f"ygg:ops:undo:{user_id}"
 
 
-async def _push_undo(deps: OpsDeps, label: str, step: dict[str, Any]) -> None:
+async def _push_undo(deps: Deps, label: str, step: dict[str, Any]) -> None:
     r = redis_client()
     key = _undo_key(deps.user_id)
     await r.lpush(key, _json({"label": label, **step}))
@@ -237,7 +240,7 @@ def merge_patch(doc: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
 
 
 @_op("status")
-async def status(ctx: RunContext[OpsDeps]) -> str:
+async def status(ctx: RunContext[Deps]) -> str:
     """当前配置版本、启用的群、已配置的路由、待审核数量。"""
     snap = snapshot()
     async with get_session() as s:
@@ -254,7 +257,7 @@ async def status(ctx: RunContext[OpsDeps]) -> str:
 
 
 @_op("get_settings")
-async def get_settings(ctx: RunContext[OpsDeps], group_id: int | None = None, section: str | None = None) -> str:
+async def get_settings(ctx: RunContext[Deps], group_id: int | None = None, section: str | None = None) -> str:
     """查看设置。group_id 为空看全局；section 指定一节（persona、interaction、moderation、ratelimit、context、
     tools、memory、privacy）时额外返回这一节的生效值。stored 是手动改过的部分，没写的项用默认值或全局值。"""
     base = await settings_store.global_doc()
@@ -275,7 +278,7 @@ async def get_settings(ctx: RunContext[OpsDeps], group_id: int | None = None, se
 
 
 @_op("settings_reference")
-async def settings_reference(ctx: RunContext[OpsDeps], section: str) -> str:
+async def settings_reference(ctx: RunContext[Deps], section: str) -> str:
     """某一节设置有哪些字段：类型、默认值、说明。改设置前先查字段名。"""
     info = Settings.model_fields.get(section)
     model = info.annotation if info else None
@@ -295,7 +298,7 @@ async def settings_reference(ctx: RunContext[OpsDeps], section: str) -> str:
 
 
 @_op("list_groups")
-async def list_groups(ctx: RunContext[OpsDeps]) -> str:
+async def list_groups(ctx: RunContext[Deps]) -> str:
     """所有已知的群：群号、名称、是否启用、有没有单群设置覆盖。"""
     groups = await groups_store.list_groups()
     return _json(
@@ -304,7 +307,7 @@ async def list_groups(ctx: RunContext[OpsDeps]) -> str:
 
 
 @_op("list_routes")
-async def list_routes(ctx: RunContext[OpsDeps]) -> str:
+async def list_routes(ctx: RunContext[Deps]) -> str:
     """每个任务用的 provider、模型和兜底模型，以及可用的 provider 和它们的模型列表。"""
     snap = snapshot()
     names = {p.id: p.name for p in snap.providers.values()}
@@ -321,7 +324,7 @@ async def list_routes(ctx: RunContext[OpsDeps]) -> str:
 
 
 @_op("list_triggers")
-async def list_triggers(ctx: RunContext[OpsDeps]) -> str:
+async def list_triggers(ctx: RunContext[Deps]) -> str:
     """所有触发规则（id、handler、范围、匹配方式、关键词、优先级、是否启用）。"""
     rows = await triggers_store.list_triggers()
     return _json(
@@ -347,7 +350,7 @@ async def list_triggers(ctx: RunContext[OpsDeps]) -> str:
 
 @_op("list_reviews")
 async def list_reviews(
-    ctx: RunContext[OpsDeps], status: Literal["pending", "approved", "rejected", "expired"] = "pending"
+    ctx: RunContext[Deps], status: Literal["pending", "approved", "rejected", "expired"] = "pending"
 ) -> str:
     """审核队列（默认只看待审核）：R 号、群、请求、候选回复开头、审核结果。"""
     rows, _total = await review_mod.list_reviews(status=status, limit=20, offset=0)
@@ -366,7 +369,7 @@ async def list_reviews(
 
 
 @_op("recent_invocations")
-async def recent_invocations(ctx: RunContext[OpsDeps], limit: int = 10) -> str:
+async def recent_invocations(ctx: RunContext[Deps], limit: int = 10) -> str:
     """最近的调用记录：时间、群、触发人、handler、状态、耗时、错误。"""
     async with get_session() as s:
         rows = (
@@ -393,7 +396,7 @@ async def recent_invocations(ctx: RunContext[OpsDeps], limit: int = 10) -> str:
 
 
 @_op("update_settings", write=True)
-async def update_settings(ctx: RunContext[OpsDeps], patch: dict[str, Any], group_id: int | None = None) -> str:
+async def update_settings(ctx: RunContext[Deps], patch: dict[str, Any], group_id: int | None = None) -> str:
     """修改设置。patch 是按节嵌套的部分设置，例如 {"moderation": {"default_rule": {"threshold": 0.9}}}；
     值写 null 表示删掉这项手动设置（恢复默认，或单群恢复成全局值）。group_id 为空改全局，否则只改这个群。"""
     if group_id is None:
@@ -414,9 +417,7 @@ async def update_settings(ctx: RunContext[OpsDeps], patch: dict[str, Any], group
 
 
 @_op("set_group", write=True)
-async def set_group(
-    ctx: RunContext[OpsDeps], group_id: int, enabled: bool | None = None, name: str | None = None
-) -> str:
+async def set_group(ctx: RunContext[Deps], group_id: int, enabled: bool | None = None, name: str | None = None) -> str:
     """启用或停用一个群（不在列表里的会新建），或者改群名。只改传入的项。只知道群名时，
     先用 qq_api 查 bot 加入的群列表找到群号；新建时把群名一起传进来。"""
     async with get_session() as s:
@@ -435,7 +436,7 @@ async def set_group(
 
 
 @_op("backfill_group", write=True)
-async def backfill_group(ctx: RunContext[OpsDeps], group_id: int) -> str:
+async def backfill_group(ctx: RunContext[Deps], group_id: int) -> str:
     """回填一个群的历史消息（后台进行，数量由 memory.backfill_messages 决定）。不能撤销。"""
     if not await groups_store.group_exists(group_id):
         raise ToolError(f"群 {group_id} 不存在")
@@ -446,22 +447,31 @@ async def backfill_group(ctx: RunContext[OpsDeps], group_id: int) -> str:
     return f"已开始回填群 {group_id}"
 
 
-@_op("decide_review", write=True)
+@_op("decide_review", write=True, hold_self=True)
 async def decide_review(
-    ctx: RunContext[OpsDeps],
+    ctx: RunContext[Deps],
     action: Literal["approve", "reject", "edit"],
     review_id: int | None = None,
     text: str | None = None,
 ) -> str:
     """处理审核：approve 通过并发送原回复，reject 拒绝，edit 把 text 作为回复发出。review_id 不写时，
     用被回复的审核通知里的 R 号；还没有就取唯一一条待审核。不能撤销。"""
-    if review_id is None and ctx.deps.quoted and (m := re.search(r"R(\d+)", ctx.deps.quoted.text)):
+    quoted = _ops(ctx.deps).quoted
+    if review_id is None and quoted and (m := re.search(r"R(\d+)", quoted.text)):
         review_id = int(m.group(1))
     if review_id is None:
         rows, total = await review_mod.list_reviews(status="pending", limit=5, offset=0)
         if total != 1:
             raise ToolError(f"待审核有 {total} 条，请说明是哪一条（R 号）")
         review_id = rows[0].id
+    # M9: resolve the concrete R-id before holding so confirmation always acts on that exact review.
+    if _ask_first(ctx):
+        return await _hold(
+            ctx,
+            "decide_review",
+            {"action": action, "review_id": review_id, "text": text},
+            f"decide_review R{review_id}",
+        )
     out = await review_mod.decide(review_id, action, ctx.deps.actor, edited_text=text if action == "edit" else None)
     return f"R{out.id} → {out.status}"
 
@@ -471,7 +481,7 @@ class TriggerSpec(triggers_store.TriggerIn):
 
 
 @_op("save_trigger", write=True)
-async def save_trigger(ctx: RunContext[OpsDeps], trigger: TriggerSpec, trigger_id: int | None = None) -> str:
+async def save_trigger(ctx: RunContext[Deps], trigger: TriggerSpec, trigger_id: int | None = None) -> str:
     """新增（trigger_id 为空）或修改一条触发规则。修改时要传完整的规则，先用 list_triggers 看原值。"""
     prev = None
     if trigger_id is not None:
@@ -488,7 +498,7 @@ async def save_trigger(ctx: RunContext[OpsDeps], trigger: TriggerSpec, trigger_i
 
 
 @_op("delete_trigger", write=True)
-async def delete_trigger(ctx: RunContext[OpsDeps], trigger_id: int) -> str:
+async def delete_trigger(ctx: RunContext[Deps], trigger_id: int) -> str:
     """删除一条触发规则。"""
     async with get_session() as s:
         row = await s.get(CommandTrigger, trigger_id)
@@ -510,7 +520,7 @@ async def _provider_id(name: str) -> int:
 
 @_op("set_route", write=True)
 async def set_route(
-    ctx: RunContext[OpsDeps],
+    ctx: RunContext[Deps],
     task: str,
     provider: str,
     model: str,
@@ -545,13 +555,21 @@ async def set_route(
     return f"{task} → {provider}/{model}"
 
 
-@_op("undo_last_change", write=True)
-async def undo_last_change(ctx: RunContext[OpsDeps]) -> str:
+@_op("undo_last_change", write=True, hold_self=True)
+async def undo_last_change(ctx: RunContext[Deps], expected_label: str | None = None) -> str:
     """撤销你最近一次通过对话做的配置修改（设置、群、触发规则、路由）。连续调用会继续往前撤。审核和回填不能撤销。"""
-    raw = await redis_client().lpop(_undo_key(ctx.deps.user_id))
+    key = _undo_key(ctx.deps.user_id)
+    # M10: peek before applying so a failed undo never discards the entry.
+    raw = await redis_client().lindex(key, 0)  # pyright: ignore[reportGeneralTypeIssues]
     if raw is None:
         raise ToolError("没有可以撤销的修改")
     step = json.loads(str(raw))
+    label = str(step["label"])
+    # M9: pin the concrete step label before holding so confirmation cannot undo a different newer change.
+    if _ask_first(ctx):
+        return await _hold(ctx, "undo_last_change", {"expected_label": label}, f"撤销：{label}")
+    if expected_label is not None and label != expected_label:
+        raise ToolError(f"最近一次可撤销的修改已变成「{label}」（不是「{expected_label}」），为避免撤错未执行")
     actor, kind = ctx.deps.actor, step["kind"]
     if kind == "settings":
         if step["group_id"] is None:
@@ -575,13 +593,14 @@ async def undo_last_change(ctx: RunContext[OpsDeps]) -> str:
             await routes_store.delete_route(step["task"], actor)
         else:
             await routes_store.upsert_route(step["task"], routes_store.RouteIn(**step["prev"]), actor)
-    return f"已撤销：{step['label']}"
+    await redis_client().lrem(key, 1, str(raw))  # pyright: ignore[reportGeneralTypeIssues]
+    return f"已撤销：{label}"
 
 
 @_op("recall_message", write=True)
-async def recall_message(ctx: RunContext[OpsDeps]) -> str:
+async def recall_message(ctx: RunContext[Deps]) -> str:
     """撤回被回复的那条 bot 消息。"""
-    q = ctx.deps.quoted
+    q = _ops(ctx.deps).quoted
     if q is None or not q.is_self or ctx.deps.group_id is None:
         raise ToolError("没有回复 bot 在群里发的消息")
     await ctx.deps.qq.recall(group_id=ctx.deps.group_id, user_id=ctx.deps.user_id, message_id=q.qq_message_id)
@@ -590,7 +609,7 @@ async def recall_message(ctx: RunContext[OpsDeps]) -> str:
 
 @_op("list_events")
 async def list_events(
-    ctx: RunContext[OpsDeps],
+    ctx: RunContext[Deps],
     kind: str | None = None,
     status: Literal["pending", "approved", "rejected", "expired", "failed"] | None = None,
     group_id: int | None = None,
@@ -625,13 +644,14 @@ async def list_events(
     )
 
 
-@_op("decide_request", write=True)
+@_op("decide_request", write=True, hold_self=True)
 async def decide_request(
-    ctx: RunContext[OpsDeps], approve: bool, event_id: int | None = None, reason: str | None = None
+    ctx: RunContext[Deps], approve: bool, event_id: int | None = None, reason: str | None = None
 ) -> str:
     """同意或拒绝一条待处理的申请（加群邀请、入群申请、好友申请）。event_id 不写时，用被回复的通知里的 E 号；
     还没有就取唯一一条待处理申请。同意加群邀请后要启用该群，再调 set_group。不能撤销。"""
-    if event_id is None and ctx.deps.quoted and (m := re.search(r"E(\d+)", ctx.deps.quoted.text)):
+    quoted = _ops(ctx.deps).quoted
+    if event_id is None and quoted and (m := re.search(r"E(\d+)", quoted.text)):
         event_id = int(m.group(1))
     if event_id is None:
         async with get_session() as s:
@@ -641,6 +661,14 @@ async def decide_request(
         if len(pending) != 1:
             raise ToolError(f"待处理的申请有 {len(pending)} 条，请说明是哪一条（E 号）")
         event_id = pending[0]
+    # M9: resolve the concrete E-id before holding so confirmation always acts on that exact request.
+    if _ask_first(ctx):
+        return await _hold(
+            ctx,
+            "decide_request",
+            {"approve": approve, "event_id": event_id, "reason": reason},
+            f"decide_request E{event_id}",
+        )
     try:
         row = await events.decide_request(event_id, approve, ctx.deps.actor, reason)
     except events.EventError as e:
@@ -705,7 +733,7 @@ def qq_gate(protocol: Protocol, action: str, write_allowed: list[str]) -> bool:
 
 
 @_op("qq_api")
-async def qq_api(ctx: RunContext[OpsDeps], action: str, params: dict[str, Any] | None = None) -> str:
+async def qq_api(ctx: RunContext[Deps], action: str, params: dict[str, Any] | None = None) -> str:
     """直接调用当前连接的 QQ 协议接口（协议、接口名和参数写法见系统提示），例如查群列表、群信息、群成员、消息、
     群历史、精华消息。get_ 开头的只读接口都能调；会改东西的接口只能调设置 ops.qq_write_actions 里列出的
     （默认：撤回、禁言、全员禁言、踢人、改群名片、设/删精华、发群公告、发消息），这类调用会记入审计且不能撤销。"""
@@ -725,7 +753,7 @@ async def qq_api(ctx: RunContext[OpsDeps], action: str, params: dict[str, Any] |
 
 @_op("ban_user", write=True)
 async def ban_user(
-    ctx: RunContext[OpsDeps], user_id: int, minutes: int, group_id: int | None = None, reason: str = ""
+    ctx: RunContext[Deps], user_id: int, minutes: int, group_id: int | None = None, reason: str = ""
 ) -> str:
     """封禁一个人：到期之前他触发 bot（指令、@、回复 bot）都不会被理会，只会被贴一个表情；他的消息照常记录。这是
     bot 自己不理他，和 QQ 群禁言（qq_api）不是一回事。minutes 是从现在起封多少分钟（一小时 60，一天 1440）；group_id
@@ -738,7 +766,7 @@ async def ban_user(
 
 
 @_op("unban_user", write=True)
-async def unban_user(ctx: RunContext[OpsDeps], user_id: int, group_id: int | None = None) -> str:
+async def unban_user(ctx: RunContext[Deps], user_id: int, group_id: int | None = None) -> str:
     """解除一个人的封禁。group_id 不填：他的封禁全部解除；填了只解除那个群的。"""
     lifted = [
         ban
@@ -753,7 +781,7 @@ async def unban_user(ctx: RunContext[OpsDeps], user_id: int, group_id: int | Non
 
 
 @_op("api_reference")
-async def api_reference(ctx: RunContext[OpsDeps], area: str) -> str:
+async def api_reference(ctx: RunContext[Deps], area: str) -> str:
     """控制台某个功能区有哪些接口：调用写法（call）、参数（params）、请求体的字段（body）；名字带 ? 的可以不填，
     confirm 为 true 的要管理员确认后才执行。功能区的名字见系统提示。"""
     found = panel.reference(area.strip().strip("/"))
@@ -764,7 +792,7 @@ async def api_reference(ctx: RunContext[OpsDeps], area: str) -> str:
 
 @_op("api_call")
 async def api_call(
-    ctx: RunContext[OpsDeps],
+    ctx: RunContext[Deps],
     method: str,
     path: str,
     query: dict[str, Any] | None = None,
@@ -775,7 +803,7 @@ async def api_call(
     马上执行：返回以 [待确认] 开头时，按它说的做。"""
     call = panel.parse(method, path, query, body)
     marked = panel.needs_confirm(call)
-    if not _CONFIRMED.get() and (marked or (ctx.deps.ask_first and call.method != "GET")):
+    if not _CONFIRMED.get() and (marked or (_ops(ctx.deps).ask_first and call.method != "GET")):
         return await _hold(ctx, "api_call", call.model_dump(exclude_none=True), str(call))
     text = _clip(await panel.send(call, ctx.deps.actor))
     if call.method != "GET":
@@ -784,15 +812,16 @@ async def api_call(
 
 
 @_op("confirm_pending")
-async def confirm_pending(ctx: RunContext[OpsDeps]) -> str:
+async def confirm_pending(ctx: RunContext[Deps]) -> str:
     """执行「待确认的操作」里的全部操作。只在管理员这条消息是在确认它时调用；他说取消、或者在说别的事，就不要调。"""
-    if ctx.deps.held is None:
+    held = _ops(ctx.deps).held
+    if held is None:
         raise ToolError("没有等待确认的操作")
-    await panel.release(ctx.deps.user_id, ctx.deps.held)
+    await panel.release(ctx.deps.user_id, held)
     done: list[str] = []
     token = _CONFIRMED.set(True)
     try:
-        for item in json.loads(ctx.deps.held):
+        for item in json.loads(held):
             fn = _HOLDABLE[item["tool"]]
             hints = get_type_hints(fn)
             args = {key: TypeAdapter(hints[key]).validate_python(value) for key, value in item["args"].items()}
@@ -836,17 +865,18 @@ _HOLDABLE: dict[str, Callable[..., Awaitable[str]]] = {fn.__name__: fn for fn in
 _READERS = ["view_image", "expand_forward", "read_file", "read_url"]
 
 
-def ops_tools(deps: OpsDeps) -> list[Tool[OpsDeps]]:
-    tools: list[Tool[OpsDeps]] = [Tool(fn, takes_ctx=True) for fn in (*_READ, *_WRITE)]
+def ops_tools(deps: Deps) -> list[Tool[Deps]]:
+    state = _ops(deps)
+    tools: list[Tool[Deps]] = [Tool(fn, takes_ctx=True) for fn in (*_READ, *_WRITE)]
     tools += tools_for(_READERS)
-    if deps.quoted is not None and deps.quoted.is_self and deps.group_id is not None:
+    if state.quoted is not None and state.quoted.is_self and deps.group_id is not None:
         tools.append(Tool(recall_message, takes_ctx=True))
-    if deps.held is not None:
+    if state.held is not None:
         tools.append(Tool(confirm_pending, takes_ctx=True))
     return tools
 
 
-def chat_tools() -> list[Tool[OpsDeps]]:
-    """The tools a superuser's chat run loads (``agent.skills.ops``). It reads attachments and recalls its messages
+def chat_tools() -> list[Tool[Deps]]:
+    """The tools a superuser's chat run loads (``ops.skill``). It reads attachments and recalls its messages
     with the chat tools; ``confirm_pending`` is always there, and does nothing unless the run began with calls held."""
     return [Tool(fn, takes_ctx=True) for fn in (*_READ, *_WRITE, confirm_pending)]

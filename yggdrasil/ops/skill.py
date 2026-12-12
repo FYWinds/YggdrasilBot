@@ -1,17 +1,19 @@
 """The ``ops`` skill: the management tools of the ops agent (``ops.tools``), for a superuser who asks in a normal
 chat request instead of typing ``ops``.
 
-Only a superuser's chat run can load it (``skill_names``), and every tool checks the caller again. Nobody typed
-``ops`` here, so no call that changes something runs on the model's word: it is held, the answer says what was asked
-for, and it runs when the superuser confirms in a later request (``ops.tools.confirm_pending``); the calls held then
-are put in front of the model by ``agent.context``. A run that can load it has ``OpsDeps`` for deps (``deps``)."""
+Owned by ``yggdrasil.ops`` so ``yggdrasil.agent`` never imports ``ops``. Only a superuser's chat run can load it
+(``agent.skills.skill_names``), and every tool checks the caller again. Nobody typed ``ops`` here, so no call that
+changes something runs on the model's word: it is held, the answer says what was asked for, and it runs when the
+superuser confirms in a later request (``ops.tools.confirm_pending``); the calls held then are put in front of the
+model by ``agent.context``.
+"""
 
 from pydantic_ai import RunContext
 from pydantic_ai.capabilities import Capability
 
 from yggdrasil.agent.deps import Deps
 from yggdrasil.ops import panel
-from yggdrasil.ops.tools import OpsDeps, chat_tools
+from yggdrasil.ops.tools import chat_tools
 from yggdrasil.prompts import render
 
 ID = "ops"
@@ -23,16 +25,15 @@ DESCRIPTION = (
 CONFIRM_WORD = "确认"  # a request has to say it for the calls held before it to be within its reach
 
 
-def _instructions(ctx: RunContext[OpsDeps]) -> str:
+def _instructions(ctx: RunContext[Deps]) -> str:
     return render("ops_rules", chat=True, in_group=True, protocol=ctx.deps.qq.protocol, api_areas=panel.areas())
 
 
 def capability() -> Capability[Deps]:
-    """The ``ops`` skill for one run, whose deps are ``OpsDeps``."""
-    built = Capability[OpsDeps](
+    """The ``ops`` skill for one superuser chat run (``deps.ops`` must be populated)."""
+    return Capability[Deps](
         id=ID, description=DESCRIPTION, instructions=_instructions, tools=chat_tools(), defer_loading=True
     )
-    return built  # pyright: ignore[reportReturnType]
 
 
 async def held(names: list[str], user_id: int, request: str) -> str | None:

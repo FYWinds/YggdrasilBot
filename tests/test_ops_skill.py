@@ -20,7 +20,6 @@ from tests.support.qq import FakeQQ, incoming
 from yggdrasil import runtime
 from yggdrasil.agent.deps import Handles
 from yggdrasil.agent.skills import SKILLS, skill_names
-from yggdrasil.agent.skills import ops as ops_skill
 from yggdrasil.agent.tools import ALL_TOOLS, action_tools
 from yggdrasil.agent.tools import sandbox as sandbox_tools
 from yggdrasil.db.models import Ban, CommandTrigger, ConfigAudit, Invocation
@@ -28,6 +27,7 @@ from yggdrasil.db.session import get_session
 from yggdrasil.llm.registry import ResolvedModel
 from yggdrasil.moderation.guard import Verdict
 from yggdrasil.ops import panel
+from yggdrasil.ops import skill as ops_skill
 from yggdrasil.ops.tools import (
     OpsDeps,
     TriggerSpec,
