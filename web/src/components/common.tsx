@@ -60,7 +60,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { errorMessage } from "@/lib/api";
-import { fmtJson, parseJson } from "@/lib/format";
+import { fmtJson, parseJson, stableJson } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 export function PageHeader({ title, description, actions }: { title: string; description?: ReactNode; actions?: ReactNode }) {
@@ -447,24 +447,28 @@ export function JsonEditor({
   onChange,
   rows = 8,
   onValidityChange,
+  resetKey = 0,
 }: {
   id?: string;
   value: unknown;
   onChange: (v: unknown) => void;
   rows?: number;
   onValidityChange?: (valid: boolean) => void;
+  /** Increment to force-reset the editor text to `value` even when `value` itself didn't change (e.g. after invalid edits). */
+  resetKey?: number;
 }) {
   const [text, setText] = useState(() => fmtJson(value ?? {}));
   const [error, setError] = useState<string | null>(null);
+  const canonical = stableJson(value ?? {});
   useEffect(() => {
-    // Follow external changes unless they are just the echo of what the user typed.
+    // Follow external changes (or explicit resetKey bumps) unless they are just the echo of what the user typed.
     const parsed = parseJson(text);
-    if (!parsed.ok || JSON.stringify(parsed.value) !== JSON.stringify(value ?? {})) {
+    if (!parsed.ok || stableJson(parsed.value) !== canonical) {
       setText(fmtJson(value ?? {}));
       setError(null);
       onValidityChange?.(true);
     }
-  }, [JSON.stringify(value ?? {})]);
+  }, [canonical, resetKey]);
   return (
     <div className="grid gap-1">
       <Textarea

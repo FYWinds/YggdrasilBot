@@ -6,7 +6,6 @@ from typing import Any, Self
 
 import fakeredis.aioredis
 import pytest
-from httpx import ASGITransport, AsyncClient
 from pydantic_ai import Agent, RunContext
 from pydantic_ai.exceptions import ModelAPIError
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart
@@ -19,7 +18,6 @@ from tests.support.groups import fresh_group
 from tests.support.models import streaming_model
 from tests.support.qq import FakeQQ
 from yggdrasil import runtime
-from yggdrasil.admin import build_api
 from yggdrasil.agent import bridge as agent_bridge
 from yggdrasil.agent.deps import Deps, Handles
 from yggdrasil.agent.tools import feedback as feedback_mod
@@ -271,40 +269,3 @@ async def test_expired_sandbox_lease_allows_reclaim_after_crash_m20() -> None:
         await records.take_if_idle(loaded_after, max_active=0, mark_recreate=False, check_jobs=True, keep_record=True)
         == 1
     )
-
-
-@pytest.mark.db
-async def test_provider_origin_change_requires_resubmitting_or_clearing_stored_key_m29() -> None:
-    app = build_api()
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        name = f"m29-{fresh_group()}"
-        created = await client.post(
-            "/providers",
-            json={"name": name, "base_url": "https://good.example.com/v1", "api_key": "sk-secret-1"},
-        )
-        assert created.status_code == 200
-        pid = created.json()["id"]
-        try:
-            # Same host with path change keeps existing key.
-            same_host = await client.put(
-                f"/providers/{pid}",
-                json={"name": name, "base_url": "https://good.example.com/v2"},
-            )
-            assert same_host.status_code == 200
-
-            # Different host while retaining stored api_key is refused (422).
-            hijack = await client.put(
-                f"/providers/{pid}",
-                json={"name": name, "base_url": "https://evil.example.net/v1"},
-            )
-            assert hijack.status_code == 422
-
-            # Different host with explicit clear_api_key succeeds.
-            cleared = await client.put(
-                f"/providers/{pid}",
-                json={"name": name, "base_url": "https://other.example.net/v1", "clear_api_key": True},
-            )
-            assert cleared.status_code == 200
-            assert cleared.json()["api_key_masked"] is None
-        finally:
-            await client.delete(f"/providers/{pid}")

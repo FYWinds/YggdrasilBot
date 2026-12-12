@@ -502,3 +502,40 @@ async def test_refresh_plain_openai_upstream_single_call_without_upstream_caps(
         await _restore_route("tldr", tldr_before)
         async with get_session() as s:
             await s.execute(delete(Provider).where(Provider.id == pid))
+
+
+@pytest.mark.db
+async def test_provider_origin_change_requires_resubmitting_or_clearing_stored_key_m29(
+    client: httpx.AsyncClient, published: list[str], cleanup_audit: None
+) -> None:
+    name = f"pytest-m29-{uuid.uuid4().hex[:8]}"
+    created = await client.post(
+        "/api/providers",
+        json={"name": name, "base_url": "https://good.example.com/v1", "api_key": "sk-secret-1"},
+    )
+    assert created.status_code == 200, created.text
+    pid = created.json()["id"]
+    try:
+        # Same host with path change keeps existing key.
+        same_host = await client.put(
+            f"/api/providers/{pid}",
+            json={"name": name, "base_url": "https://good.example.com/v2"},
+        )
+        assert same_host.status_code == 200, same_host.text
+
+        # Different host while retaining stored api_key is refused (422).
+        hijack = await client.put(
+            f"/api/providers/{pid}",
+            json={"name": name, "base_url": "https://evil.example.net/v1"},
+        )
+        assert hijack.status_code == 422
+
+        # Different host with explicit clear_api_key succeeds.
+        cleared = await client.put(
+            f"/api/providers/{pid}",
+            json={"name": name, "base_url": "https://other.example.net/v1", "clear_api_key": True},
+        )
+        assert cleared.status_code == 200, cleared.text
+        assert cleared.json()["api_key_masked"] is None
+    finally:
+        await client.delete(f"/api/providers/{pid}")

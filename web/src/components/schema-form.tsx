@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { FieldDescription, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { isPlainObject } from "@/lib/format";
+import { isPlainObject, stableJson } from "@/lib/format";
 
 /** The subset of JSON Schema that pydantic emits for yggdrasil.settings.Settings. */
 export type JsonSchema = {
@@ -99,7 +99,7 @@ export function sparseDiff(value: unknown, base: unknown, schema?: JsonSchema, r
   if (isPlainObject(value) && isPlainObject(base)) {
     const resolved = schema && root ? resolveSchema(schema, root) : undefined;
     if (resolved && !resolved.properties) {
-      return JSON.stringify(value) === JSON.stringify(base) ? undefined : value;
+      return stableJson(value) === stableJson(base) ? undefined : value;
     }
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value)) {
@@ -108,7 +108,7 @@ export function sparseDiff(value: unknown, base: unknown, schema?: JsonSchema, r
     }
     return Object.keys(out).length ? out : undefined;
   }
-  return JSON.stringify(value) === JSON.stringify(base) ? undefined : value;
+  return stableJson(value) === stableJson(base) ? undefined : value;
 }
 
 export type Leaf = { path: string[]; schema: JsonSchema };
