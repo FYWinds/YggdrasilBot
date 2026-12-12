@@ -196,7 +196,9 @@ async def run_ops(
                     prompt=prompt,
                     deps=deps,
                     model=resolved,
-                    limits=UsageLimits(request_limit=budget.requests),
+                    limits=UsageLimits(
+                        request_limit=budget.requests, total_tokens_limit=resolved.limits.total_tokens_limit
+                    ),
                     mod_text=None,
                 )
             )

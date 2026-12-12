@@ -8,7 +8,6 @@ from uuid import UUID
 from pydantic_ai import Agent, Tool
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.messages import ModelMessage, ModelRequest, SystemPromptPart, UserContent
-from pydantic_ai.usage import UsageLimits
 
 from yggdrasil.agent.context import build_context, build_followup_context
 from yggdrasil.agent.deps import Deps, Handles, OpsState, QuotedMessage
@@ -354,7 +353,9 @@ class Invocator:
             resolved_model,
             handler=self.handler,
             record_handler=self.handler,
-            budget=reply_flow.budget_for(self.settings, has_sandbox=self.sandbox is not None),
+            budget=reply_flow.budget_for(
+                self.settings, has_sandbox=self.sandbox is not None, route_limits=resolved_model.route_limits
+            ),
             recorder=self.recorder,
             tools=tools,
             capabilities=capabilities,
@@ -371,14 +372,16 @@ class Invocator:
         *,
         history: list[ModelMessage] | None = None,
     ) -> str:
-        budget = reply_flow.budget_for(self.settings, has_sandbox=self.sandbox is not None)
+        budget = reply_flow.budget_for(
+            self.settings, has_sandbox=self.sandbox is not None, route_limits=resolved_model.route_limits
+        )
         outcome = await self.exec.execute(
             RunSpec(
                 agent=agent,
                 prompt=prompt,
                 deps=deps,
                 model=resolved_model,
-                limits=UsageLimits(request_limit=budget.requests),
+                limits=reply_flow.usage_limits_for(budget, resolved_model.route_limits),
                 mod_text=mod_text,
                 history=history,
                 workspace=self.sandbox.backend if self.sandbox is not None else None,

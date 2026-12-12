@@ -462,6 +462,7 @@ export function JsonEditor({
     if (!parsed.ok || JSON.stringify(parsed.value) !== JSON.stringify(value ?? {})) {
       setText(fmtJson(value ?? {}));
       setError(null);
+      onValidityChange?.(true);
     }
   }, [JSON.stringify(value ?? {})]);
   return (

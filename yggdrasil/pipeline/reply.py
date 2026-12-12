@@ -5,12 +5,13 @@ Replaces the old ``ReportInvocator(Invocator)`` inheritance hierarchy with plain
 
 import contextlib
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 
 from opentelemetry import trace
 from pydantic_ai import Agent, ModelRetry, PromptedOutput, RunContext, Tool
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.messages import ModelMessage
+from pydantic_ai.usage import UsageLimits
 
 from yggdrasil.agent.budget import ToolBudget
 from yggdrasil.agent.deps import Deps, Handles
@@ -32,12 +33,23 @@ from yggdrasil.settings import Settings
 from yggdrasil.transcript.capture import TranscriptRecorder
 
 
-def budget_for(settings: Settings, *, has_sandbox: bool) -> ToolBudget:
-    """Soft tool budget for a reply run; workspace sessions get a larger allowance."""
+def budget_for(settings: Settings, *, has_sandbox: bool, route_limits: Mapping[str, int] | None = None) -> ToolBudget:
+    """Soft tool budget for a reply run; explicit per-route limits override settings defaults (M24)."""
     cfg = settings.tools
-    if has_sandbox:
-        return ToolBudget(requests=cfg.sandbox_request_limit, tool_calls=cfg.sandbox_tool_calls_limit)
-    return ToolBudget(requests=cfg.request_limit, tool_calls=cfg.tool_calls_limit)
+    requests = cfg.sandbox_request_limit if has_sandbox else cfg.request_limit
+    tool_calls = cfg.sandbox_tool_calls_limit if has_sandbox else cfg.tool_calls_limit
+    if route_limits:
+        if (r := route_limits.get("request_limit")) is not None:
+            requests = r
+        if (t := route_limits.get("tool_calls_limit")) is not None:
+            tool_calls = t
+    return ToolBudget(requests=requests, tool_calls=tool_calls)
+
+
+def usage_limits_for(budget: ToolBudget, route_limits: Mapping[str, int] | None = None) -> UsageLimits:
+    """Hard ``UsageLimits`` matching ``budget`` plus optional per-route ``total_tokens_limit`` (M24)."""
+    total = route_limits.get("total_tokens_limit") if route_limits else None
+    return UsageLimits(request_limit=budget.requests, total_tokens_limit=total)
 
 
 def check_plain(record_handler: str, recorder: TranscriptRecorder, ctx: RunContext[Deps], reply: BotReply) -> BotReply:

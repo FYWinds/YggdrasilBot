@@ -431,6 +431,26 @@ class Settings(BaseModel):
     sticker_drop: StickerDropSettings = Field(default_factory=StickerDropSettings)
 
 
+def _merge_model(model: type[BaseModel], base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    """Merge ``override`` onto ``base`` following ``model``'s structure: nested ``BaseModel`` sections merge
+    field-by-field, while map fields (e.g. ``moderation.category_rules``) replace as a whole so deleting default
+    entries persists (M34)."""
+    out = dict(base)
+    for key, value in override.items():
+        field_info = model.model_fields.get(key)
+        ann = field_info.annotation if field_info is not None else None
+        if (
+            isinstance(ann, type)
+            and issubclass(ann, BaseModel)
+            and isinstance(value, dict)
+            and isinstance(out.get(key), dict)
+        ):
+            out[key] = _merge_model(ann, out[key], value)
+        else:
+            out[key] = value
+    return out
+
+
 def deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
     out = dict(base)
     for key, value in override.items():
@@ -442,7 +462,7 @@ def deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]
 
 
 def effective_settings(global_doc: dict[str, Any], group_doc: dict[str, Any] | None) -> Settings:
-    merged = deep_merge(Settings().model_dump(mode="json"), global_doc)
+    merged = _merge_model(Settings, Settings().model_dump(mode="json"), global_doc)
     if group_doc:
-        merged = deep_merge(merged, group_doc)
+        merged = _merge_model(Settings, merged, group_doc)
     return Settings.model_validate(merged)

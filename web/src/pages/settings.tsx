@@ -40,7 +40,7 @@ export function SettingsPage() {
     );
   }
 
-  const sparse = sparseDiff(draft, globalQ.data.defaults);
+  const sparse = sparseDiff(draft, globalQ.data.defaults, root, root);
   const doc = isPlainObject(sparse) ? sparse : {};
   const dirty = JSON.stringify(doc) !== JSON.stringify(globalQ.data.value);
 

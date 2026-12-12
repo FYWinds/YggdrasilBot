@@ -233,6 +233,7 @@ class _Detached:
 
 
 _DETACHED: dict[str, _Detached] = {}
+_DETACHED_LOCKS: dict[str, asyncio.Lock] = {}
 
 
 @dataclass(slots=True)
@@ -255,11 +256,16 @@ async def _target(grant: Grant, scope: ToolScope) -> _Target:
     now = time.time()
     for key in [k for k, d in _DETACHED.items() if d.expires_at <= now]:
         del _DETACHED[key]
-    state = _DETACHED.get(grant.job_id)
-    if state is None:
-        job = await runner().get(grant.job_id)
-        handles = Handles.load(job.handles) if job is not None else Handles()
-        state = _DETACHED[grant.job_id] = _Detached(handles, job, grant.expires_at)
+        if (lk := _DETACHED_LOCKS.get(key)) is not None and not lk.locked():
+            _DETACHED_LOCKS.pop(key, None)
+    # M12: serialize detached Handle initialization per job so parallel bridge calls share one Handles table.
+    lock = _DETACHED_LOCKS.setdefault(grant.job_id, asyncio.Lock())
+    async with lock:
+        state = _DETACHED.get(grant.job_id)
+        if state is None:
+            job = await runner().get(grant.job_id)
+            handles = Handles.load(job.handles) if job is not None else Handles()
+            state = _DETACHED[grant.job_id] = _Detached(handles, job, grant.expires_at)
     job = state.job
     settings = snapshot().settings(grant.group_id)
     deps = Deps(

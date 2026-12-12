@@ -28,7 +28,7 @@ from yggdrasil.delivery.notify import notify_admins
 from yggdrasil.delivery.send import react
 from yggdrasil.execution import recalls, record
 from yggdrasil.llm.errors import describe
-from yggdrasil.llm.registry import ResolvedModel, record_usage
+from yggdrasil.llm.registry import ResolvedModel
 from yggdrasil.llm.streaming import RUN_STATS, RunStats, drain_events
 from yggdrasil.media import keep_context_images
 from yggdrasil.moderation.guard import Verdict, moderate
@@ -311,19 +311,16 @@ class RunExecutor:
         meta.tool_seconds = dict(deps.tool_seconds)
 
     def account(self, model_label: str, usage: RunUsage, deps: Deps, stats: RunStats) -> None:
-        """Record spending on ``meta`` and metrics (also for failed or cancelled runs)."""
+        """Record spending on ``meta`` (also for failed or cancelled runs). ``MeteredModel`` records LLM metrics."""
+        # M25: prefer the actual serving model label(s) from MeteredModel (reflecting any fallback) when available.
         self.tally(self.meta, model_label, usage, deps)
+        if stats.labels:
+            self.meta.models = [m for m in self.meta.models if m != model_label]
+            self.meta.models = [*stats.labels, *self.meta.models]
         self.meta.slow_tools = frozenset(self.settings.tools.slow_tools)
         self.meta.model_names = stats.models
         self.meta.ttft_s = stats.ttft
         self.meta.tokens_per_s = stats.tokens_per_s
-        record_usage(
-            self.handler,
-            model_label,
-            input_tokens=usage.input_tokens,
-            output_tokens=usage.output_tokens,
-            cached=usage.cache_read_tokens,
-        )
         if self._on_account is not None:
             self._on_account(model_label, usage, deps, stats)
 

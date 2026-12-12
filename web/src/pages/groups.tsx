@@ -187,6 +187,7 @@ function GroupOverrideEditor({ groupId }: { groupId: number }) {
   const settingsQ = useQuery(getGroupSettingsOptions({ path: { group_id: groupId } }));
   const save = useMutation({ ...putGroupSettingsMutation(), onSuccess: () => toast.success("已保存群设置覆盖") });
   const [doc, setDoc] = useState<Record<string, unknown>>({});
+  const [jsonValid, setJsonValid] = useState(true);
   const [picking, setPicking] = useState(false);
 
   useEffect(() => {
@@ -298,14 +299,19 @@ function GroupOverrideEditor({ groupId }: { groupId: number }) {
           </TabsContent>
           <TabsContent value="json">
             <Field label="覆盖文档（JSON）">
-              <JsonEditor value={doc} rows={12} onChange={(v) => isPlainObject(v) && setDoc(v)} />
+              <JsonEditor
+                value={doc}
+                rows={12}
+                onValidityChange={setJsonValid}
+                onChange={(v) => isPlainObject(v) && setDoc(v)}
+              />
             </Field>
           </TabsContent>
         </Tabs>
         <div className="mt-4 flex gap-2">
           <PendingButton
             pending={save.isPending}
-            disabled={!dirty}
+            disabled={!dirty || !jsonValid}
             onClick={() => save.mutate({ path: { group_id: groupId }, body: doc })}
           >
             保存

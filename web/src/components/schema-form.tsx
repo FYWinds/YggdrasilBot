@@ -93,12 +93,17 @@ export function unsetAt(obj: Record<string, unknown>, path: string[]): Record<st
   return out;
 }
 
-/** Fields under `value` that differ from `base` (nested objects diffed recursively), or undefined if equal. */
-export function sparseDiff(value: unknown, base: unknown): unknown {
+/** Fields under `value` that differ from `base` (nested BaseModel sections diffed recursively; map fields with
+ * `additionalProperties` compared wholesale so deleting default entries persists — M34), or undefined if equal. */
+export function sparseDiff(value: unknown, base: unknown, schema?: JsonSchema, root?: JsonSchema): unknown {
   if (isPlainObject(value) && isPlainObject(base)) {
+    const resolved = schema && root ? resolveSchema(schema, root) : undefined;
+    if (resolved && !resolved.properties) {
+      return JSON.stringify(value) === JSON.stringify(base) ? undefined : value;
+    }
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value)) {
-      const d = sparseDiff(v, base[k]);
+      const d = sparseDiff(v, base[k], resolved?.properties?.[k], root);
       if (d !== undefined) out[k] = d;
     }
     return Object.keys(out).length ? out : undefined;

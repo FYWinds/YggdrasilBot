@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime
 from typing import Literal
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter
@@ -81,9 +82,21 @@ def _out(p: Provider) -> ProviderOut:
     )
 
 
+def _origin(url: str) -> tuple[str, str]:
+    parsed = urlsplit(url.strip())
+    return parsed.scheme.lower(), parsed.netloc.lower()
+
+
 def _apply(p: Provider, body: ProviderIn) -> None:
+    new_url = body.base_url.strip().rstrip("/")
+    # M29: changing base_url's scheme/host must not silently forward an existing write-only key to a new host.
+    if p.id is not None and _origin(p.base_url) != _origin(new_url):
+        if p.api_key_enc and not (body.api_key or body.clear_api_key):
+            raise unprocessable("修改 base_url 的域名或协议时，请重新填写或清空 api_key")
+        if p.balance_key_enc and not (body.balance_key or body.clear_balance_key):
+            raise unprocessable("修改 base_url 的域名或协议时，请重新填写或清空 balance_key")
     p.name = body.name.strip()
-    p.base_url = body.base_url.strip().rstrip("/")
+    p.base_url = new_url
     p.headers = body.headers
     p.enabled = body.enabled
     p.api_format = body.api_format

@@ -25,6 +25,7 @@ INVOCATION_DURATION = METER.create_histogram(
 )
 LLM_TOKENS = METER.create_counter("ygg.llm.tokens", unit="{token}")
 LLM_REQUESTS = METER.create_counter("ygg.llm.requests", unit="{request}")
+LLM_FALLBACKS = METER.create_counter("ygg.llm.fallbacks", unit="{fallback}")
 LLM_TTFT = METER.create_histogram("ygg.llm.ttft", unit="s", explicit_bucket_boundaries_advisory=_LATENCY_BUCKETS)
 # Output tokens per second after the first chunk (thinking included).
 LLM_OUTPUT_SPEED = METER.create_histogram(
