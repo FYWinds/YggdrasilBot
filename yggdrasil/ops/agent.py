@@ -12,7 +12,7 @@ from pydantic_ai import Agent
 from pydantic_ai.usage import UsageLimits
 
 from yggdrasil.agent.budget import ToolBudget
-from yggdrasil.agent.context import BuiltContext, quoted_message, trigger_message
+from yggdrasil.agent.context import PRIVATE_BLOCK, BuiltContext, private_chat, quoted_message, trigger_message
 from yggdrasil.agent.deps import Deps, Handles, OpsState, QuotedMessage
 from yggdrasil.core.log import LOGGER
 from yggdrasil.delivery.send import send_text
@@ -38,7 +38,8 @@ Outcome = Literal["done", "reply", "failed", "cancelled"]
 
 
 async def _read(incoming: Incoming, instruction: str, deps: Deps, nonce: str) -> BuiltContext:
-    """Read the trigger + quoted message the way a chat request is read; populates ``deps.ops.quoted``."""
+    """Read the trigger + quoted message the way a chat request is read, and in a private chat what was said there
+    before; populates ``deps.ops.quoted`` and the console's view of the user turn (``deps.notes.context``)."""
     ops = deps.ops
     assert ops is not None
     bot_name = deps.settings.persona.name
@@ -60,8 +61,11 @@ async def _read(incoming: Incoming, instruction: str, deps: Deps, nonce: str) ->
         ops.quoted = QuotedMessage(quoted.qq_message_id, quoted.is_self, text)
     words = people.mentions(instruction).strip() or normalize(trigger.segments, people.mention).text
     asked = words + deps.handles.register(trigger.segments, urls=True)
+    said = await private_chat(incoming, people, deps.settings.context.max_context_chars)
+    if deps.notes.full:
+        deps.notes.context = _display(incoming, private=bool(said))
     return BuiltContext(
-        _prompt(asked, ops.quoted, ops.held, nonce),
+        _prompt(asked, ops.quoted, ops.held, nonce, said),
         quoted or trigger,
         trigger,
         deps.handles,
@@ -71,8 +75,9 @@ async def _read(incoming: Incoming, instruction: str, deps: Deps, nonce: str) ->
     )
 
 
-def _display(incoming: Incoming) -> QQContextDisplay:
-    """The trigger and quoted messages, as the console shows the user turn."""
+def _display(incoming: Incoming, *, private: bool) -> QQContextDisplay:
+    """The trigger and quoted messages, as the console shows the user turn; ``private``: the prompt has the private
+    chat before them."""
 
     def snapshot_of(m: Message) -> QQMessage:
         return QQMessage(
@@ -84,15 +89,18 @@ def _display(incoming: Incoming) -> QQContextDisplay:
         )
 
     quoted = snapshot_of(incoming.reply) if incoming.reply is not None else None
-    blocks = ["被引用的消息", "指令"] if quoted else ["指令"]
+    blocks = [PRIVATE_BLOCK] if private else []
+    blocks += ["被引用的消息", "指令"] if quoted else ["指令"]
     return QQContextDisplay(trigger=snapshot_of(incoming), quoted=quoted, blocks=blocks)
 
 
-def _prompt(instruction: str, quoted: QuotedMessage | None, held: str | None, nonce: str) -> str:
+def _prompt(instruction: str, quoted: QuotedMessage | None, held: str | None, nonce: str, said: str) -> str:
     def block(tag: str, body: str) -> str:
         return f"<{tag}-{nonce}>\n{body.replace(nonce, '*' * len(nonce))}\n</{tag}-{nonce}>"
 
     parts = []
+    if said:
+        parts.append(block(PRIVATE_BLOCK, said))
     if quoted is not None:
         parts.append(block("被引用的消息", ("（你自己发的）" if quoted.is_self else "") + quoted.text))
     if held is not None:
@@ -137,8 +145,6 @@ async def run_ops(
             billable_tokens=lambda: 0,
         )
         executor.notes.bot = (ident.self_id, settings.persona.name)
-        if executor.notes.full:
-            executor.notes.context = _display(incoming)
         deps = Deps(
             qq,
             group_id,

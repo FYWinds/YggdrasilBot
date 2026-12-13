@@ -13,6 +13,7 @@ from yggdrasil.agent.deps import Handles
 from yggdrasil.core.log import LOGGER
 from yggdrasil.db.models import Message
 from yggdrasil.db.session import get_session
+from yggdrasil.delivery import private
 from yggdrasil.ingest.normalize import URL_RE, normalize
 from yggdrasil.ingest.writer import WRITER
 from yggdrasil.people import People, resolve
@@ -87,6 +88,27 @@ def _ts(dt: datetime | None) -> str:
 
 
 HELD_BLOCK = "待确认的操作"  # the name ``prompts/ops_rules`` tells the model to look for
+
+
+PRIVATE_BLOCK = "最近私聊"  # the name the system prompts (chat_system, ops_system) tell the model to look for
+
+
+async def private_chat(incoming: Incoming, people: People, budget: int) -> str:
+    """What the superuser and the bot said in their private chat before ``incoming``, a line per message
+    (``[time] who: text``, the newest that fit in ``budget`` characters): what a request there that names nothing is
+    about. "" in a group, or when nothing is kept."""
+    if incoming.group_id is not None:
+        return ""
+    try:
+        kept = await private.recent(incoming.user_id, before=incoming.message_id)
+    except Exception:
+        LOGGER.exception("private chat lookup failed")
+        return ""
+    if not kept:
+        return ""
+    me, them = people.who(0, is_self=True), people.who(incoming.user_id, incoming.sender.name.strip())
+    lines = [f"[{_ts(datetime.fromtimestamp(m.at, UTC))}] {me if m.is_self else them}: {m.text}" for m in kept]
+    return chat_tail(lines, budget)[1]
 
 
 def trigger_message(incoming: Incoming, self_id: int) -> TargetMessage:
@@ -354,6 +376,8 @@ async def build_context(
         first, text = chat_tail(lines, cfg.max_context_chars)
         recent_ids = [m.id for m in recent[first:]]
         blocks.add("最近群聊", text)
+    if said := await private_chat(incoming, people, cfg.max_context_chars):
+        blocks.add(PRIVATE_BLOCK, said)
 
     if chain_lines:
         blocks.add("被引用消息回复的消息", "\n".join(chain_lines))

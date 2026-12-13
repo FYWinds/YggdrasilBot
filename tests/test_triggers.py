@@ -98,8 +98,12 @@ def test_private_scope_only_sees_private_and_admin_privacy_globals():
         rule(1, "chat", "keyword_prefix", ["ygg"]),
         rule(2, "admin.status", "keyword_exact", ["状态"]),
         rule(3, "admin.review", "keyword_prefix", ["通过"], scope="private", arg_template="approve {rest}"),
+        rule(4, "tldr", "keyword_prefix", ["tldr"], priority=10),
     )
     assert idx.match(inp("ygg hi", scope="private")) is None
+    # A superuser's private chat also reaches chat, and nothing else of the group handlers.
+    assert handler_of(idx.match(inp("ygg hi", scope="private", role="superuser"))) == "chat"
+    assert idx.match(inp("tldr 这个", scope="private", role="superuser")) is None
     assert handler_of(idx.match(inp("状态", scope="private"))) == "admin.status"
     got = idx.match(inp("通过 R12", scope="private"))
     assert got is not None

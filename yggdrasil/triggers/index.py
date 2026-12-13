@@ -97,7 +97,7 @@ class TriggerIndex:
             out.setdefault(key, []).append(c)
         return out
 
-    def _candidates(self, scope: str, group_id: int | None) -> list[_Compiled]:
+    def _candidates(self, scope: str, group_id: int | None, role: str) -> list[_Compiled]:
         if scope == "private":
             local = self._by_scope.get(("private", None), [])
             overridden = {c.rule.handler for c in local}
@@ -105,9 +105,15 @@ class TriggerIndex:
             local = self._by_scope.get(("group", group_id), [])
             overridden = {c.rule.handler for c in local}
         global_ = [c for c in self._by_scope.get(("global", None), []) if c.rule.handler not in overridden]
-        # Private chats only see global rules that are explicitly private-safe (admin/privacy handlers).
+        # Private chats only see global rules that are explicitly private-safe (admin/privacy handlers); a
+        # superuser's also reaches chat: what they say to the bot there needs no command word.
         if scope == "private":
-            global_ = [c for c in global_ if c.rule.handler.startswith(("admin.", "privacy."))]
+            safe = ("admin.", "privacy.")
+            global_ = [
+                c
+                for c in global_
+                if c.rule.handler.startswith(safe) or (c.rule.handler == "chat" and role == "superuser")
+            ]
         return sorted(local + global_, key=lambda c: (c.rule.priority, c.rule.id))
 
     def names(self, group_id: int | None) -> list[str]:
@@ -119,7 +125,7 @@ class TriggerIndex:
         lowered = text.lower()
         named = any(n.lower() in lowered for n in self.names(inp.group_id))
         mentioned = inp.to_me or named
-        for c in self._candidates(inp.scope, inp.group_id):
+        for c in self._candidates(inp.scope, inp.group_id, inp.role):
             rule = c.rule
             if rule.require_mention and not mentioned:
                 continue

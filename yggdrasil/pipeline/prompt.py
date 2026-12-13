@@ -28,8 +28,9 @@ def instructions(
     nonce: str,
 ) -> str:
     """The ``<handler>_system`` prompt. ``tools`` names what the run offers up front; ``sandbox`` is the settings of
-    the workspace suite when the run has it, and ``draw`` says that it can load the draw skill. Nothing about the
-    request goes here (see ``pipeline.session``)."""
+    the workspace suite when the run has it, and ``draw`` says that it can load the draw skill. Without a
+    ``group_id`` the run is in a superuser's private chat. Nothing about the request goes here (see
+    ``pipeline.session``)."""
     group_name = ""
     if group_id is not None:
         info = snapshot().groups.get(group_id)
@@ -38,6 +39,7 @@ def instructions(
         f"{handler}_system",
         persona=settings.persona,
         group_name=group_name or "本群",
+        private=group_id is None,
         now=now_text(),
         tools=tools,
         sandbox=sandbox is not None,

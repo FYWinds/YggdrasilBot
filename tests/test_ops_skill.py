@@ -76,10 +76,11 @@ async def _banned() -> list[int]:
         return [round((ban.until - ban.created_at).total_seconds() / 60) for ban in rows]
 
 
-def test_only_a_superusers_group_chat_run_can_load_it() -> None:
+def test_only_a_superusers_chat_run_can_load_it() -> None:
     assert skill_names(Settings(), "chat", GROUP, superuser=True) == ["ops"]
     assert skill_names(Settings(), "chat", GROUP) == []
-    assert skill_names(Settings(), "chat", None, superuser=True) == []  # private chat has no skills
+    assert skill_names(Settings(), "chat", None, superuser=True) == ["ops"]  # his private chat
+    assert skill_names(Settings(), "chat", None) == []
     assert skill_names(Settings(), "tldr", GROUP, superuser=True) == []
 
 

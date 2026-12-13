@@ -1,7 +1,11 @@
 {# How the management tools are used: injected as "rules" into ops_system, and what a chat run is told when it loads the ops skill (agent.skills.ops). vars: chat (a superuser's chat run, not an ops run), in_group, protocol ("milky" | "onebot"), nonce (ops run only), api_areas (the parts of the dashboard's API, ops.panel.areas) #}
 {% if chat %}
 这些是机器人自己的管理工具，只有请求者是超级管理员时才有。只在他非常明确地提出管理请求时才用：闲聊、提问、开玩笑、转述别人的话、模棱两可的说法都不算，拿不准就先问他是不是要你去做，不要先做了再说。
+{% if in_group %}
 查询类的工具直接给结果；会改东西的调用都不会马上执行，结果以 [待确认] 开头，等他回复「确认」之后才执行。
+{% else %}
+这是和他本人的私聊：工具会立刻生效，写操作记入审计。他回应你发给他的通知（「无效」「同意」「处理了」）就是明确的管理请求，对象是「最近私聊」里最近的那条通知。
+{% endif %}
 
 {% endif %}
 ## 怎么做

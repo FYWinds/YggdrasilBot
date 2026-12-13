@@ -159,6 +159,26 @@ async def notify_refusal(
     return True
 
 
+async def signal(executor: RunExecutor, emoji: str, words: str) -> None:
+    """What came of a run that sends no answer: the reaction ``emoji`` on the request in a group; in a private chat,
+    where QQ has no reactions and the run ended in nothing the asker could see, ``words``. Never raises: the outcome
+    is recorded either way."""
+    if executor.group_id is not None:
+        await executor.status_react(emoji)
+        return
+    try:
+        await send_reply_text(
+            executor.qq,
+            group_id=None,
+            user_id=executor.user_id,
+            trigger_message_id=executor.trigger_message_id,
+            settings=executor.settings,
+            text=words[:1500],
+        )
+    except Exception:
+        LOGGER.exception("telling the outcome in the private chat failed")
+
+
 async def deliver_reply(
     qq: QQ,
     *,
@@ -233,14 +253,14 @@ async def conclude_reply(
     settings = executor.settings
 
     if reply.mode == "done" and deps.actions:
-        await executor.status_react(settings.interaction.action_emoji)
+        await signal(executor, settings.interaction.action_emoji, "；".join(deps.actions))
         await executor.finish("done", None, reply=reply.model_dump())
         return "done"
     if reply.mode not in ("forward", "plain"):
         reason = (reply.silent_reason or "").strip()[:200]
         LOGGER.info("{} stays silent: {}", executor.handler, reason or "(no reason)")
         trace.get_current_span().set_attribute("ygg.silent_reason", reason)
-        await executor.status_react(settings.interaction.silent_emoji)
+        await signal(executor, settings.interaction.silent_emoji, f"（不回应：{reason or '没有要回的内容'}）")
         await executor.finish("silent", None, reply=reply.model_dump())
         return "silent"
 
@@ -294,6 +314,6 @@ async def conclude_reply(
         await executor.finish("review", None, **verdicts)
         return "review"
 
-    await executor.status_react(settings.interaction.review_emoji)
+    await signal(executor, settings.interaction.review_emoji, f"回复没有通过输出审核（{v_out.verdict}），没有发出。")
     await executor.finish("rejected", None, **verdicts)
     return "rejected"

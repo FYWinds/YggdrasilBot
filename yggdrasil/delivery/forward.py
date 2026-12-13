@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from typing import Literal
 
 from yggdrasil.core.log import LOGGER
+from yggdrasil.delivery import private
 from yggdrasil.delivery.send import (
     SEND_IMAGE_TIMEOUT_S,
     MessageDropped,
@@ -351,6 +352,7 @@ async def send_forward(
     )
     if isinstance(outcome, Sent):
         if group_id is None:
+            await private.keep(user_id, reply_text(reply, cfg), is_self=True, message_id=outcome.message_id)
             return outcome.message_id
         forward_id = outcome.forward_id or await _sent_forward_id(qq, group_id, user_id, outcome.message_id)
         await _record_forward(group_id, self_id, nickname, outcome.message_id, forward_id, title, nodes, meta_text)
@@ -364,6 +366,7 @@ async def send_forward(
         LOGGER.warning("forward to {} failed, sending the answer as text: {}", target, outcome)
     elif group_id is None:
         LOGGER.warning("forward to {} was not confirmed ({}); counting it as sent", target, outcome)
+        await private.keep(user_id, reply_text(reply, cfg), is_self=True)
         return None
     else:
         match await _find_own_forward(qq, group_id, self_id, started, nodes):

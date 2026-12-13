@@ -20,7 +20,9 @@ from yggdrasil.backfill import request_backfill
 from yggdrasil.core.inflight import spawn as _spawn
 from yggdrasil.core.log import LOGGER
 from yggdrasil.core.metrics import INVOCATIONS, TRIGGERS_MATCHED
+from yggdrasil.delivery import private
 from yggdrasil.delivery.send import react
+from yggdrasil.ingest.normalize import normalize
 from yggdrasil.ingest.writer import WRITER, IncomingMessage
 from yggdrasil.pipeline import ratelimit, recalls
 from yggdrasil.qq import state as bot_state
@@ -104,6 +106,8 @@ async def dispatch(qq: QQ, incoming: Incoming) -> Resolved | None:
         bot_state.last_group_message[group_id] = incoming.message_id
         scope, role = "group", incoming.sender.role
     else:
+        said = normalize(incoming.segments).text
+        await private.keep(incoming.user_id, said, is_self=False, message_id=incoming.message_id)
         scope, role = "private", "member"
     if incoming.user_id in snap.superusers:
         role = "superuser"

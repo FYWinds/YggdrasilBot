@@ -7,8 +7,8 @@ previous state onto a per-user Redis stack that ``undo_last_change`` pops.
 
 A call that must not run on the model's word alone is held instead (``_hold``): the superuser sees what was asked for
 and it runs once a later message of theirs confirms it (``confirm_pending``). In an ops run those are the dashboard
-routes marked ``admin.common.NEEDS_CONFIRM``; in a chat run (``OpsDeps.ask_first``), where nobody typed ``ops``,
-every call that changes something.
+routes marked ``admin.common.NEEDS_CONFIRM``, and so in a superuser's private chat run; in a group's chat run
+(``OpsState.ask_first``), where nobody typed ``ops``, every call that changes something.
 """
 
 import asyncio
@@ -103,10 +103,12 @@ async def _hold(ctx: RunContext[Deps], tool: str, args: dict[str, Any], what: st
     async with _HOLDING:
         state.waiting.append({"tool": tool, "args": to_jsonable_python(args)})
         await panel.hold(ctx.deps.user_id, json.dumps(state.waiting, ensure_ascii=False))
-    if state.ask_first:
-        say, how = "在回答里", "回复你这条回答说「确认」（或者 @ 你说「确认」）"
-    else:
+    if ctx.deps.task == "ops":
         say, how = "用 mode=reply ", "发「ops 确认」"
+    elif ctx.deps.group_id is None:
+        say, how = "在回答里", "回复「确认」"
+    else:
+        say, how = "在回答里", "回复你这条回答说「确认」（或者 @ 你说「确认」）"
     return (
         f"[待确认] {what} 还没有执行：这个操作要管理员本人确认。{say}告诉管理员具体要做什么、会影响什么，"
         f"请他在 {panel.HOLD_S // 60} 分钟内{how}。不要再调一次，也不要换别的办法去做。"

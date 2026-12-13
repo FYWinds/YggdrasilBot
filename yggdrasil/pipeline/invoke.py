@@ -19,6 +19,7 @@ from yggdrasil.core.log import LOGGER
 from yggdrasil.core.metrics import INVOCATIONS
 from yggdrasil.delivery.send import react
 from yggdrasil.execution.runner import RunExecutor, RunPorts, RunSpec
+from yggdrasil.llm.errors import describe
 from yggdrasil.llm.registry import Pinned, ResolvedModel, TaskNotConfigured, chat_model, pins
 from yggdrasil.media import inline_images
 from yggdrasil.moderation.guard import moderate
@@ -183,7 +184,9 @@ class Invocator:
                 settings=self.settings,
                 exc=exc,
             ):
-                await self.exec.status_react(self.settings.interaction.failure_emoji)
+                await reply_flow.signal(
+                    self.exec, self.settings.interaction.failure_emoji, f"出错了：{describe(exc)[:300]}"
+                )
 
         async def _on_cleanup() -> None:
             if self.sandbox is not None:
@@ -278,7 +281,8 @@ class Invocator:
             request_text=ctx.request_text or ctx.trigger.text,
             quoted_text="" if ctx.target is ctx.trigger or ctx.target.is_self else ctx.target.text,
             notes=self.notes,
-            ops=OpsState(quoted=quoted, held=held, ask_first=True) if managing else None,
+            # In their private chat every word is the superuser's own and to the bot: calls run as in an ops run.
+            ops=OpsState(quoted=quoted, held=held, ask_first=self.group_id is not None) if managing else None,
         )
         if self.notes.full:
             self.notes.context = ctx.display

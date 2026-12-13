@@ -41,10 +41,10 @@ SKILLS: dict[str, Skill] = {
 
 def skill_names(settings: Settings, handler: str, group_id: int | None, *, superuser: bool = False) -> list[str]:
     """The skills this run may load: the ones in ``tools.skills`` the catalog knows, in group chat runs only; and
-    ``ops`` when a ``superuser`` asks."""
-    if handler != "chat" or group_id is None:
+    ``ops`` when a ``superuser`` asks, in a group or in private."""
+    if handler != "chat":
         return []
-    names = [name for name in dict.fromkeys(settings.tools.skills) if name in SKILLS]
+    names = [] if group_id is None else [name for name in dict.fromkeys(settings.tools.skills) if name in SKILLS]
     return [*names, OPS_SKILL_ID] if superuser else names
 
 

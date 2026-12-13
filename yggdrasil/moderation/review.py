@@ -14,6 +14,7 @@ from yggdrasil.audit import audited_write
 from yggdrasil.core.log import LOGGER
 from yggdrasil.db.models import Invocation, ReviewItem
 from yggdrasil.db.session import get_session
+from yggdrasil.delivery import private
 from yggdrasil.delivery.forward import send_forward
 from yggdrasil.delivery.send import send_text
 from yggdrasil.moderation.guard import Verdict
@@ -82,7 +83,8 @@ async def create_review(
     for uid in snapshot().superusers:
         try:
             await qq.send_forward(group_id=None, user_id=uid, nodes=nodes)
-            await qq.send(group_id=None, user_id=uid, segments=[seg.text(header)])
+            message_id = await qq.send(group_id=None, user_id=uid, segments=[seg.text(header)])
+            await private.keep(uid, header, is_self=True, message_id=message_id)
         except Exception as e:
             LOGGER.warning("review notify to {} failed: {}", uid, e)
     await refresh_pending()

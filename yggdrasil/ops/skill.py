@@ -2,10 +2,11 @@
 chat request instead of typing ``ops``.
 
 Owned by ``yggdrasil.ops`` so ``yggdrasil.agent`` never imports ``ops``. Only a superuser's chat run can load it
-(``agent.skills.skill_names``), and every tool checks the caller again. Nobody typed ``ops`` here, so no call that
-changes something runs on the model's word: it is held, the answer says what was asked for, and it runs when the
+(``agent.skills.skill_names``), and every tool checks the caller again. In a group nobody typed ``ops``, so no call
+that changes something runs on the model's word: it is held, the answer says what was asked for, and it runs when the
 superuser confirms in a later request (``ops.tools.confirm_pending``); the calls held then are put in front of the
-model by ``agent.context``.
+model by ``agent.context``. In the superuser's private chat every word is theirs and to the bot, so calls run as in
+an ops run (``OpsState.ask_first`` is off).
 """
 
 from pydantic_ai import RunContext
@@ -26,7 +27,13 @@ CONFIRM_WORD = "确认"  # a request has to say it for the calls held before it 
 
 
 def _instructions(ctx: RunContext[Deps]) -> str:
-    return render("ops_rules", chat=True, in_group=True, protocol=ctx.deps.qq.protocol, api_areas=panel.areas())
+    return render(
+        "ops_rules",
+        chat=True,
+        in_group=ctx.deps.group_id is not None,
+        protocol=ctx.deps.qq.protocol,
+        api_areas=panel.areas(),
+    )
 
 
 def capability() -> Capability[Deps]:
