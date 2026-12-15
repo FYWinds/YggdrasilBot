@@ -337,6 +337,20 @@ export type BridgeCall = {
 };
 
 /**
+ * CallerOut
+ */
+export type CallerOut = {
+    /**
+     * User Id
+     */
+    user_id: number;
+    /**
+     * Names
+     */
+    names: Array<string>;
+};
+
+/**
  * CloseOpenOut
  */
 export type CloseOpenOut = {
@@ -5859,6 +5873,24 @@ export type ListInvocationsResponses = {
 };
 
 export type ListInvocationsResponse = ListInvocationsResponses[keyof ListInvocationsResponses];
+
+export type ListCallersData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/invocations/callers';
+};
+
+export type ListCallersResponses = {
+    /**
+     * Response List Callers
+     *
+     * Successful Response
+     */
+    200: Array<CallerOut>;
+};
+
+export type ListCallersResponse = ListCallersResponses[keyof ListCallersResponses];
 
 export type GetInvocationData = {
     body?: never;

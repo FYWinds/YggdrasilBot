@@ -3735,6 +3735,32 @@
         }
       }
     },
+    "/invocations/callers": {
+      "get": {
+        "tags": [
+          "invocations"
+        ],
+        "summary": "List Callers",
+        "description": "Everyone with an invocation, the latest caller first: the options of the list's caller filter.",
+        "operationId": "list_callers",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CallerOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Callers"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/invocations/{invocation_id}": {
       "get": {
         "tags": [
@@ -5203,6 +5229,27 @@
         ],
         "title": "BridgeCall",
         "description": "A bot tool (or ``media``, a fetch of an attachment's bytes) that code in a workspace called through the tool\nbridge. Kept on the ``sh`` / ``py`` tool entry whose code made it (a job's on an event entry); like entries, it\ncarries arguments and result text only in ``full`` mode."
+      },
+      "CallerOut": {
+        "properties": {
+          "user_id": {
+            "type": "integer",
+            "title": "User Id"
+          },
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Names"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "names"
+        ],
+        "title": "CallerOut"
       },
       "CloseOpenOut": {
         "properties": {

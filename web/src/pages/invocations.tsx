@@ -1,14 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
+import { ChevronsUpDownIcon } from "lucide-react";
 import { useState } from "react";
-import { listInvocationsOptions } from "@/client/@tanstack/react-query.gen";
+import { listCallersOptions, listInvocationsOptions } from "@/client/@tanstack/react-query.gen";
 import {
   Empty,
   ExternalLink,
   FilterBar,
   GroupSelect,
   Hint,
-  NumberInput,
   OptionSelect,
   PageHeader,
   Pager,
@@ -18,10 +18,14 @@ import {
 } from "@/components/common";
 import { fmtMs } from "@/components/transcript";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { fmtTime } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { StickerDrops } from "@/pages/sticker-drops";
 
 const STATUSES = [
@@ -72,19 +76,87 @@ export function InvocationsPage() {
   );
 }
 
+/** Picks one caller out of everyone who has an invocation, searched by any name they were seen under or QQ number. */
+function CallerSelect({
+  value,
+  onChange,
+  className,
+}: {
+  value: number | null;
+  onChange: (v: number | null) => void;
+  className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const callers = useQuery(listCallersOptions());
+  const current = callers.data?.find((c) => c.user_id === value);
+  const pick = (v: number | null) => {
+    onChange(v);
+    setOpen(false);
+  };
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="outline"
+          role="combobox"
+          aria-label="调用者"
+          aria-expanded={open}
+          className={cn("justify-between font-normal", className)}
+        >
+          <span className="truncate">{value === null ? "全部调用者" : (current?.names[0] ?? value)}</span>
+          <ChevronsUpDownIcon data-icon="inline-end" className="text-muted-foreground" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className="w-72 p-0" align="start">
+        <Command filter={(item, search) => (item.includes(search.toLowerCase()) ? 1 : 0)}>
+          <CommandInput aria-label="搜索昵称或 QQ 号" placeholder="搜索昵称或 QQ 号" />
+          <CommandList>
+            <CommandEmpty>没有匹配的调用者</CommandEmpty>
+            <CommandGroup>
+              {value !== null && (
+                <CommandItem value={"\u0000all"} onSelect={() => pick(null)} className="text-muted-foreground">
+                  全部调用者
+                </CommandItem>
+              )}
+              {callers.data?.map((c) => (
+                <CommandItem
+                  key={c.user_id}
+                  value={`${c.user_id} ${c.names.join(" ").toLowerCase()}`}
+                  data-checked={c.user_id === value}
+                  onSelect={() => pick(c.user_id)}
+                >
+                  <div className="grid min-w-0 gap-0.5">
+                    <div className="flex min-w-0 items-baseline gap-2">
+                      {c.names[0] && <span className="truncate">{c.names[0]}</span>}
+                      <span className="font-mono text-xs text-muted-foreground">{c.user_id}</span>
+                    </div>
+                    {c.names.length > 1 && (
+                      <span className="truncate text-xs text-muted-foreground">{c.names.slice(1).join("、")}</span>
+                    )}
+                  </div>
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 function Runs() {
   const [q, setQ] = useState("");
   const query = useDebounced(q);
   const [groupId, setGroupId] = useState<number | null>(null);
   const [userId, setUserId] = useState<number | null>(null);
-  const caller = useDebounced(userId);
   const [handler, setHandler] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [offset, setOffset] = useState(0);
   const navigate = useNavigate();
   const list = useQuery(
     listInvocationsOptions({
-      query: { q: query || null, group_id: groupId, user_id: caller, handler, status, limit: LIMIT, offset },
+      query: { q: query || null, group_id: groupId, user_id: userId, handler, status, limit: LIMIT, offset },
     }),
   );
   const groupName = useGroupName();
@@ -106,13 +178,7 @@ function Runs() {
           onChange={(e) => filter(setQ)(e.target.value)}
         />
         <GroupSelect className="w-56" value={groupId} onChange={filter(setGroupId)} />
-        <NumberInput
-          className="w-36"
-          aria-label="调用者 QQ"
-          placeholder="调用者 QQ"
-          value={userId}
-          onChange={filter(setUserId)}
-        />
+        <CallerSelect className="w-48" value={userId} onChange={filter(setUserId)} />
         <OptionSelect
           className="w-44"
           aria-label="handler"

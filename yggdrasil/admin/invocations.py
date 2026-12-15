@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from yggdrasil.admin import transcripts
 from yggdrasil.admin.common import Page, VerdictOut, not_found
 from yggdrasil.config import APP_CONFIG
-from yggdrasil.db.models import Invocation, ModerationResult
+from yggdrasil.db.models import Invocation, ModerationResult, UserAlias
 from yggdrasil.db.session import get_session
 from yggdrasil.people import names_in_groups
 from yggdrasil.schema import BotReply, OpsReply
@@ -147,6 +147,31 @@ async def list_invocations(
     names = await names_in_groups((i.group_id, i.user_id) for i in rows)
     items = [InvocationSummary(**_summary_fields(i, names)) for i in rows]
     return Page[InvocationSummary](items=items, total=total)
+
+
+class CallerOut(BaseModel):
+    user_id: int
+    names: list[str]  # every group card / nickname seen in any group, latest first; [] when never seen in a group
+
+
+@router.get("/callers")
+async def list_callers() -> list[CallerOut]:
+    """Everyone with an invocation, the latest caller first: the options of the list's caller filter."""
+    async with get_session() as s:
+        callers = await s.scalars(
+            select(Invocation.user_id).group_by(Invocation.user_id).order_by(func.max(Invocation.created_at).desc())
+        )
+        aliases = await s.execute(
+            select(UserAlias.user_id, UserAlias.name)
+            .where(UserAlias.user_id.in_(select(Invocation.user_id)))
+            .order_by(UserAlias.last_seen.desc())
+        )
+        names: dict[int, list[str]] = {}
+        for user_id, name in aliases.all():
+            known = names.setdefault(user_id, [])
+            if name and name not in known:
+                known.append(name)
+        return [CallerOut(user_id=u, names=names.get(u, [])) for u in callers.all()]
 
 
 @router.get("/{invocation_id}")
