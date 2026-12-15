@@ -120,6 +120,7 @@ def _summary_fields(i: Invocation, names: dict[tuple[int, int], str]) -> dict[st
 async def list_invocations(
     q: str | None = None,
     group_id: int | None = None,
+    user_id: int | None = None,
     handler: str | None = None,
     status: str | None = None,
     limit: int = Query(50, ge=1, le=200),
@@ -130,6 +131,8 @@ async def list_invocations(
         cond.append(Invocation.request_text.ilike(f"%{q}%"))
     if group_id is not None:
         cond.append(Invocation.group_id == group_id)
+    if user_id is not None:
+        cond.append(Invocation.user_id == user_id)
     if handler:
         cond.append(Invocation.handler == handler)
     if status:

@@ -8,6 +8,7 @@ import {
   FilterBar,
   GroupSelect,
   Hint,
+  NumberInput,
   OptionSelect,
   PageHeader,
   Pager,
@@ -75,12 +76,16 @@ function Runs() {
   const [q, setQ] = useState("");
   const query = useDebounced(q);
   const [groupId, setGroupId] = useState<number | null>(null);
+  const [userId, setUserId] = useState<number | null>(null);
+  const caller = useDebounced(userId);
   const [handler, setHandler] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [offset, setOffset] = useState(0);
   const navigate = useNavigate();
   const list = useQuery(
-    listInvocationsOptions({ query: { q: query || null, group_id: groupId, handler, status, limit: LIMIT, offset } }),
+    listInvocationsOptions({
+      query: { q: query || null, group_id: groupId, user_id: caller, handler, status, limit: LIMIT, offset },
+    }),
   );
   const groupName = useGroupName();
   // Every filter change starts from the first page.
@@ -101,6 +106,13 @@ function Runs() {
           onChange={(e) => filter(setQ)(e.target.value)}
         />
         <GroupSelect className="w-56" value={groupId} onChange={filter(setGroupId)} />
+        <NumberInput
+          className="w-36"
+          aria-label="调用者 QQ"
+          placeholder="调用者 QQ"
+          value={userId}
+          onChange={filter(setUserId)}
+        />
         <OptionSelect
           className="w-44"
           aria-label="handler"

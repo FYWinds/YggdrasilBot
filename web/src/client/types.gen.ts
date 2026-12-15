@@ -5819,6 +5819,10 @@ export type ListInvocationsData = {
          */
         group_id?: number | null;
         /**
+         * User Id
+         */
+        user_id?: number | null;
+        /**
          * Handler
          */
         handler?: string | null;
