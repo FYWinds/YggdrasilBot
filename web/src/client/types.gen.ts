@@ -337,20 +337,6 @@ export type BridgeCall = {
 };
 
 /**
- * CallerOut
- */
-export type CallerOut = {
-    /**
-     * User Id
-     */
-    user_id: number;
-    /**
-     * Names
-     */
-    names: Array<string>;
-};
-
-/**
  * CloseOpenOut
  */
 export type CloseOpenOut = {
@@ -1861,6 +1847,22 @@ export type PageWorkspaceOut = {
 };
 
 /**
+ * PersonOut
+ *
+ * A QQ user offered as a filter option.
+ */
+export type PersonOut = {
+    /**
+     * User Id
+     */
+    user_id: number;
+    /**
+     * Names
+     */
+    names: Array<string>;
+};
+
+/**
  * PipelineOut
  */
 export type PipelineOut = {
@@ -1939,6 +1941,12 @@ export type ProfileDetail = {
      */
     display_name: string;
     /**
+     * Former Names
+     *
+     * 在本群用过的其他群名片、昵称，最新的在前
+     */
+    former_names: Array<string>;
+    /**
      * Summary
      */
     summary: string;
@@ -1980,6 +1988,12 @@ export type ProfileOut = {
      * Display Name
      */
     display_name: string;
+    /**
+     * Former Names
+     *
+     * 在本群用过的其他群名片、昵称，最新的在前
+     */
+    former_names: Array<string>;
     /**
      * Summary
      */
@@ -3207,6 +3221,12 @@ export type TopicOut = {
      * Participants
      */
     participants: Array<number>;
+    /**
+     * Participant Names
+     *
+     * participants 各人在本群最新的群名片或昵称，顺序相同；没见过的为空串
+     */
+    participant_names: Array<string>;
     /**
      * Start At
      */
@@ -5311,6 +5331,38 @@ export type ListTopicsResponses = {
 
 export type ListTopicsResponse = ListTopicsResponses[keyof ListTopicsResponses];
 
+export type ListTopicParticipantsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Group Id
+         */
+        group_id?: number | null;
+    };
+    url: '/memory/topics/participants';
+};
+
+export type ListTopicParticipantsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ListTopicParticipantsError = ListTopicParticipantsErrors[keyof ListTopicParticipantsErrors];
+
+export type ListTopicParticipantsResponses = {
+    /**
+     * Response List Topic Participants
+     *
+     * Successful Response
+     */
+    200: Array<PersonOut>;
+};
+
+export type ListTopicParticipantsResponse = ListTopicParticipantsResponses[keyof ListTopicParticipantsResponses];
+
 export type ArchiveTopicData = {
     body: ArchiveIn;
     path: {
@@ -5887,7 +5939,7 @@ export type ListCallersResponses = {
      *
      * Successful Response
      */
-    200: Array<CallerOut>;
+    200: Array<PersonOut>;
 };
 
 export type ListCallersResponse = ListCallersResponses[keyof ListCallersResponses];

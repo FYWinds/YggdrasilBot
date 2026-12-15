@@ -1,26 +1,29 @@
 """Memory browser: topics, daily digests, glossary, user profiles, pipeline watermarks."""
 
+from collections.abc import Sequence
 from datetime import date, datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import ColumnElement, func, or_, select, update
+from sqlalchemy import ColumnElement, exists, func, or_, select, true, update
 
 from yggdrasil.admin.auth import Actor
-from yggdrasil.admin.common import NEEDS_CONFIRM, Ok, Page, change, not_found
+from yggdrasil.admin.common import NEEDS_CONFIRM, Ok, Page, PersonOut, change, not_found, people_out
 from yggdrasil.db.models import (
     DailyDigest,
     GlossaryTerm,
     Message,
     PipelineState,
     Topic,
+    UserAlias,
     UserProfile,
     UserProfileFact,
 )
 from yggdrasil.db.session import get_session
 from yggdrasil.memory import mutations, topics
 from yggdrasil.memory.privacy import HAS_CONTENT, forget_user
+from yggdrasil.people import all_names_in_groups, names_in_groups
 
 router = APIRouter(prefix="/memory", tags=["memory"])
 
@@ -32,6 +35,9 @@ class TopicOut(BaseModel):
     summary: str
     keywords: list[str]
     participants: list[int]
+    participant_names: list[str] = Field(
+        description="participants 各人在本群最新的群名片或昵称，顺序相同；没见过的为空串"
+    )
     start_at: datetime
     end_at: datetime
     msg_count: int
@@ -42,7 +48,7 @@ class TopicOut(BaseModel):
     weight: float | None = Field(description="重要度 × 规模系数（消息数、参与人数）；未评分为空")
 
 
-def _topic_out(t: Topic) -> TopicOut:
+def _topic_out(t: Topic, names: dict[tuple[int, int], str]) -> TopicOut:
     return TopicOut(
         id=t.id,
         group_id=t.group_id,
@@ -50,6 +56,7 @@ def _topic_out(t: Topic) -> TopicOut:
         summary=t.summary,
         keywords=list(t.keywords),
         participants=list(t.participants),
+        participant_names=[names.get((t.group_id, u), "") for u in t.participants],
         start_at=t.start_at,
         end_at=t.end_at,
         msg_count=t.msg_count,
@@ -59,6 +66,11 @@ def _topic_out(t: Topic) -> TopicOut:
         importance_reason=t.importance_reason,
         weight=t.weight,
     )
+
+
+async def _topics_out(rows: Sequence[Topic]) -> list[TopicOut]:
+    names = await names_in_groups((t.group_id, u) for t in rows for u in t.participants)
+    return [_topic_out(t, names) for t in rows]
 
 
 @router.get("/topics")
@@ -108,8 +120,22 @@ async def list_topics(
     async with get_session() as s:
         total = await s.scalar(select(func.count()).select_from(Topic).where(*cond)) or 0
         rows = await s.scalars(select(Topic).where(*cond).order_by(Topic.start_at.desc()).limit(limit).offset(offset))
-        items = [_topic_out(t) for t in rows.all()]
-    return Page[TopicOut](items=items, total=total)
+        found = rows.all()
+    return Page[TopicOut](items=await _topics_out(found), total=total)
+
+
+@router.get("/topics/participants")
+async def list_topic_participants(group_id: int | None = None) -> list[PersonOut]:
+    """Everyone in a topic (of one group, if given), the latest to talk first: the options of the topic list's
+    participant filter."""
+    members = func.unnest(Topic.participants).table_valued("user_id").render_derived()
+    user_id = members.c.user_id
+    query = select(user_id).select_from(Topic).join(members, true()).group_by(user_id)
+    if group_id is not None:
+        query = query.where(Topic.group_id == group_id)
+    async with get_session() as s:
+        user_ids = (await s.scalars(query.order_by(func.max(Topic.end_at).desc()))).all()
+    return await people_out(user_ids)
 
 
 class ArchiveIn(BaseModel):
@@ -119,13 +145,13 @@ class ArchiveIn(BaseModel):
 @router.post("/topics/{topic_id}/archive")
 async def archive_topic(topic_id: int, body: ArchiveIn, actor: Actor) -> TopicOut:
     """Archive (hide from the agent) or restore one topic. Archiving an open topic also ends it."""
-    return _topic_out(await mutations.archive_topic(topic_id, archived=body.archived, actor=actor))
+    return (await _topics_out([await mutations.archive_topic(topic_id, archived=body.archived, actor=actor)]))[0]
 
 
 @router.post("/topics/{topic_id}/close")
 async def close_topic(topic_id: int, actor: Actor) -> TopicOut:
     """End one open topic now: requests stop listing it as ongoing, history search still finds it."""
-    return _topic_out(await mutations.close_topic(topic_id, actor=actor))
+    return (await _topics_out([await mutations.close_topic(topic_id, actor=actor)]))[0]
 
 
 class GroupIn(BaseModel):
@@ -299,6 +325,7 @@ class ProfileOut(BaseModel):
     group_id: int
     user_id: int
     display_name: str
+    former_names: list[str] = Field(description="在本群用过的其他群名片、昵称，最新的在前")
     summary: str
     interests: list[str]
     traits: list[str]
@@ -339,11 +366,12 @@ def _fact_out(f: UserProfileFact) -> FactOut:
     )
 
 
-def _profile_out(p: UserProfile) -> ProfileOut:
+def _profile_out(p: UserProfile, names: dict[tuple[int, int], list[str]]) -> ProfileOut:
     return ProfileOut(
         group_id=p.group_id,
         user_id=p.user_id,
         display_name=p.display_name,
+        former_names=[n for n in names.get((p.group_id, p.user_id), []) if n != p.display_name],
         summary=p.summary,
         interests=list(p.interests),
         traits=list(p.traits),
@@ -367,6 +395,11 @@ async def list_profiles(
         conds: list[ColumnElement[bool]] = [
             UserProfile.display_name.ilike(f"%{q}%"),
             UserProfile.summary.ilike(f"%{q}%"),
+            exists().where(
+                UserAlias.group_id == UserProfile.group_id,
+                UserAlias.user_id == UserProfile.user_id,
+                UserAlias.name.ilike(f"%{q}%"),
+            ),
         ]
         if q.isdigit():
             conds.append(UserProfile.user_id == int(q))
@@ -376,8 +409,9 @@ async def list_profiles(
         rows = await s.scalars(
             select(UserProfile).where(*cond).order_by(UserProfile.updated_at.desc()).limit(limit).offset(offset)
         )
-        items = [_profile_out(p) for p in rows.all()]
-    return Page[ProfileOut](items=items, total=total)
+        found = rows.all()
+    names = await all_names_in_groups((p.group_id, p.user_id) for p in found)
+    return Page[ProfileOut](items=[_profile_out(p, names) for p in found], total=total)
 
 
 @router.get("/profiles/{group_id}/{user_id}")
@@ -396,7 +430,8 @@ async def get_profile(group_id: int, user_id: int) -> ProfileDetail:
             )
         )
         fact_items = [_fact_out(f) for f in facts.all()]
-    return ProfileDetail(**_profile_out(p).model_dump(), facts=fact_items)
+    names = await all_names_in_groups([(group_id, user_id)])
+    return ProfileDetail(**_profile_out(p, names).model_dump(), facts=fact_items)
 
 
 @router.delete("/profiles/{group_id}/{user_id}", openapi_extra=NEEDS_CONFIRM)

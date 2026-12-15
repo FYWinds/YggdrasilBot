@@ -1,6 +1,6 @@
 """Shared helpers for admin routers: audited mutations and paging."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -8,6 +8,7 @@ from fastapi import HTTPException, status
 from pydantic import BaseModel
 
 from yggdrasil.audit import Change, audited_write
+from yggdrasil.people import known_names
 
 
 class Page[T](BaseModel):
@@ -22,6 +23,19 @@ NEEDS_CONFIRM: dict[str, Any] = {"x-confirm": True}
 
 class Ok(BaseModel):
     ok: bool = True
+
+
+class PersonOut(BaseModel):
+    """A QQ user offered as a filter option."""
+
+    user_id: int
+    names: list[str]  # every group card / nickname seen in any group, latest first; [] when never seen in a group
+
+
+async def people_out(user_ids: Sequence[int]) -> list[PersonOut]:
+    """``user_ids`` in the given order, each with their names."""
+    names = await known_names(user_ids)
+    return [PersonOut(user_id=u, names=names.get(u, [])) for u in user_ids]
 
 
 class VerdictOut(BaseModel):

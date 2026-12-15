@@ -2739,6 +2739,60 @@
         }
       }
     },
+    "/memory/topics/participants": {
+      "get": {
+        "tags": [
+          "memory"
+        ],
+        "summary": "List Topic Participants",
+        "description": "Everyone in a topic (of one group, if given), the latest to talk first: the options of the topic list's\nparticipant filter.",
+        "operationId": "list_topic_participants",
+        "parameters": [
+          {
+            "name": "group_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Group Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PersonOut"
+                  },
+                  "title": "Response List Topic Participants"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/memory/topics/{topic_id}/archive": {
       "post": {
         "tags": [
@@ -3750,7 +3804,7 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "$ref": "#/components/schemas/CallerOut"
+                    "$ref": "#/components/schemas/PersonOut"
                   },
                   "type": "array",
                   "title": "Response List Callers"
@@ -5229,27 +5283,6 @@
         ],
         "title": "BridgeCall",
         "description": "A bot tool (or ``media``, a fetch of an attachment's bytes) that code in a workspace called through the tool\nbridge. Kept on the ``sh`` / ``py`` tool entry whose code made it (a job's on an event entry); like entries, it\ncarries arguments and result text only in ``full`` mode."
-      },
-      "CallerOut": {
-        "properties": {
-          "user_id": {
-            "type": "integer",
-            "title": "User Id"
-          },
-          "names": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Names"
-          }
-        },
-        "type": "object",
-        "required": [
-          "user_id",
-          "names"
-        ],
-        "title": "CallerOut"
       },
       "CloseOpenOut": {
         "properties": {
@@ -7863,6 +7896,28 @@
         ],
         "title": "Page[WorkspaceOut]"
       },
+      "PersonOut": {
+        "properties": {
+          "user_id": {
+            "type": "integer",
+            "title": "User Id"
+          },
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Names"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "names"
+        ],
+        "title": "PersonOut",
+        "description": "A QQ user offered as a filter option."
+      },
       "PipelineOut": {
         "properties": {
           "pipeline": {
@@ -7954,6 +8009,14 @@
             "type": "string",
             "title": "Display Name"
           },
+          "former_names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Former Names",
+            "description": "在本群用过的其他群名片、昵称，最新的在前"
+          },
           "summary": {
             "type": "string",
             "title": "Summary"
@@ -7994,6 +8057,7 @@
           "group_id",
           "user_id",
           "display_name",
+          "former_names",
           "summary",
           "interests",
           "traits",
@@ -8016,6 +8080,14 @@
           "display_name": {
             "type": "string",
             "title": "Display Name"
+          },
+          "former_names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Former Names",
+            "description": "在本群用过的其他群名片、昵称，最新的在前"
           },
           "summary": {
             "type": "string",
@@ -8050,6 +8122,7 @@
           "group_id",
           "user_id",
           "display_name",
+          "former_names",
           "summary",
           "interests",
           "traits",
@@ -10031,6 +10104,14 @@
             "type": "array",
             "title": "Participants"
           },
+          "participant_names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Participant Names",
+            "description": "participants 各人在本群最新的群名片或昵称，顺序相同；没见过的为空串"
+          },
           "start_at": {
             "type": "string",
             "format": "date-time",
@@ -10097,6 +10178,7 @@
           "summary",
           "keywords",
           "participants",
+          "participant_names",
           "start_at",
           "end_at",
           "msg_count",
