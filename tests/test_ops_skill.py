@@ -87,7 +87,8 @@ def test_only_a_superusers_chat_run_can_load_it() -> None:
 def test_its_tools_share_no_name_with_what_a_chat_run_already_has() -> None:
     # Two tools of one name fail the whole run when the agent is built.
     ours = {tool.name for tool in chat_tools()}
-    theirs = {*ALL_TOOLS, *(tool.name for tool in action_tools()), *sandbox_tools.suite().names, "load_capability"}
+    actions = {tool.name for tool in action_tools(Settings())}
+    theirs = {*ALL_TOOLS, *actions, *sandbox_tools.suite().names, "load_capability"}
     theirs |= {tool.name for skill in SKILLS.values() for tool in skill.tools()}
     assert not ours & theirs
 

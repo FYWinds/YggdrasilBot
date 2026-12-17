@@ -251,7 +251,8 @@ class Invocator:
                 held=held,
             )
         await self.exec.start_row(self.request_text or ctx.trigger.text)
-        pinned = Pinned(frozenset(s.tools) | {tool.name for tool in action_tools()}, sessions.SWITCH_MARK)
+        actions = action_tools(self.settings)
+        pinned = Pinned(frozenset(s.tools) | {tool.name for tool in actions}, sessions.SWITCH_MARK)
         try:
             resolved_model = chat_model(s.route, pinned=pinned if s.switch else None)
         except TaskNotConfigured:
@@ -316,7 +317,7 @@ class Invocator:
         caps = [] if s.switch else skills_for(s.skills, s.drawing, extra={ops_skill.ID: ops_skill.capability})
         agent = self._agent(
             resolved_model,
-            tools=tools_for(s.upfront) + action_tools() + suite.tools + skill_tools,
+            tools=tools_for(s.upfront) + actions + suite.tools + skill_tools,
             capabilities=suite.capabilities + caps,
             instructions=system,
         )

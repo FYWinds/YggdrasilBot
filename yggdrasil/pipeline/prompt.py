@@ -44,6 +44,7 @@ def instructions(
         tools=tools,
         sandbox=sandbox is not None,
         sandbox_bridge=sandbox is not None and _bridged(sandbox),
+        feedback=settings.tools.feedback,
         report=report,
         style=render("style_rules", draw=draw),
         data_rules=render("data_rules", nonce=nonce, me=self_label(settings.persona.name), sandbox=sandbox is not None),

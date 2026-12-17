@@ -193,6 +193,11 @@ class ToolSettings(BaseModel):
         description="read_url 在本地抓取和浏览器都读不到（或只拿到空壳）时，"
         "交给搜索源里优先级最高的 DeepSeek 远程抓取；按成功次数计费，计入该搜索源的月度额度",
     )
+    feedback: bool = Field(
+        default=True,
+        description="群友对 bot 本身提意见（答错、故障、想要的功能、夸奖）时，模型用 record_feedback 记到控制台的"
+        "反馈页，原话核实过的私聊通知超级管理员；关掉后模型没有这个工具，已有的反馈照常能看",
+    )
     file_max_mb: int = 30
     file_max_pages: int = 40
     search_results: int = 6
