@@ -29,6 +29,9 @@ from yggdrasil.core.metrics import LLM_OUTPUT_SPEED, LLM_REQUESTS, LLM_TOKENS, L
 # connection alive. Before the first event the route's next model takes over; later the request fails.
 FIRST_EVENT_S = 30.0  # from sending the request to the first event of the answer (thinking counts)
 IDLE_S = 60.0  # between two events of an answer
+# So is an answer that does not end (owner, 2026-12-19): one chat request wrote filler for 13 minutes, up to the
+# model's 128,000 output tokens, while the asker waited; a stream that keeps talking passes both limits above.
+TOTAL_S = 180.0  # from sending the request to the end of its answer
 
 # Short outputs (a tool call, a one-word reply) end before the speed means anything, and a response a
 # proxy delivers in one burst after the first chunk would read as thousands of tokens per second.
@@ -83,19 +86,25 @@ async def drain_events(_ctx: RunContext[Any], events: AsyncIterable[AgentStreamE
 
 
 async def _alive(
-    first: list[ModelResponseStreamEvent], events: AsyncIterator[ModelResponseStreamEvent], model: str
+    first: list[ModelResponseStreamEvent], events: AsyncIterator[ModelResponseStreamEvent], model: str, deadline: float
 ) -> AsyncIterator[ModelResponseStreamEvent]:
     """``first`` (the event already taken), then the rest of ``events``; ends the request when ``IDLE_S`` pass
-    without one."""
+    without one, or at ``deadline`` (loop time) when the answer is still going."""
     for event in first:
         yield event
+    loop = asyncio.get_running_loop()
     while True:
+        left = deadline - loop.time()
         try:
-            event = await asyncio.wait_for(anext(events), IDLE_S)
+            if left <= 0:
+                raise TimeoutError
+            event = await asyncio.wait_for(anext(events), min(IDLE_S, left))
         except StopAsyncIteration:
             return
         except TimeoutError:
-            raise ModelAPIError(model, f"流式输出中途停了 {IDLE_S:g} 秒，已中断") from None
+            if left > IDLE_S:
+                raise ModelAPIError(model, f"流式输出中途停了 {IDLE_S:g} 秒，已中断") from None
+            raise ModelAPIError(model, f"单次请求 {TOTAL_S:g} 秒还没有写完，已中断") from None
         yield event
 
 
@@ -135,6 +144,7 @@ class MeteredModel(WrapperModel):
         run_context: RunContext[Any] | None = None,
     ) -> AsyncGenerator[StreamedResponse]:
         started = time.perf_counter()
+        deadline = asyncio.get_running_loop().time() + TOTAL_S
         async with AsyncExitStack() as stack:
             # The first event is waited for here, before the response is handed on: an error while the stream
             # opens is the only one a FallbackModel answers by trying its next model.
@@ -151,8 +161,8 @@ class MeteredModel(WrapperModel):
                         pass
             except TimeoutError:
                 raise ModelAPIError(self.model_name, f"{FIRST_EVENT_S:g} 秒内没有开始输出，已中断") from None
-            # What the agent iterates from here on: the same events, watched for silence.
-            response._event_iterator = _alive(first, events, self.model_name)  # pyright: ignore[reportPrivateUsage]
+            # What the agent iterates from here on: the same events, watched for silence and for the deadline.
+            response._event_iterator = _alive(first, events, self.model_name, deadline)  # pyright: ignore[reportPrivateUsage]
             yield response
         # The agent exits this context only after it has consumed the whole stream.
         self._record_usage(response.usage)
