@@ -229,6 +229,7 @@ async def test_the_instruction_is_read_like_a_chat_request(
     [(tools, prompt)] = seen
     assert f"封禁 @阿明({member}) 240s (img#2)" in prompt  # who, by name and number, and the picture sent along
     assert "看这个[图片] (img#1)" in prompt  # the quoted message with its picture
+    assert f'发送者="阿明({member})"' in prompt  # and who wrote it: "ops 封禁他" means them
     assert tools >= {"view_image", "expand_forward", "read_file", "read_url"}
     assert "recall_message" not in tools  # the quoted message is not one of the bot's own
 

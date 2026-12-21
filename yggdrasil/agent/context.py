@@ -87,6 +87,12 @@ def _ts(dt: datetime | None) -> str:
     return dt.astimezone().strftime("%m-%d %H:%M") if dt else ""
 
 
+def quoted_attrs(target: TargetMessage, people: People) -> str:
+    """Who wrote the quoted message and when, as attributes of its block."""
+    who = people.who(target.user_id, target.sender_name, is_self=target.is_self)
+    return f' 发送者="{who}" 时间="{_ts(target.sent_at)}"'
+
+
 HELD_BLOCK = "待确认的操作"  # the name ``prompts/ops_rules`` tells the model to look for
 
 
@@ -383,12 +389,7 @@ async def build_context(
         blocks.add("被引用消息回复的消息", "\n".join(chain_lines))
     if quoted:
         number = f' 编号="#{quoted_row.id}"' if quoted_row else ""
-        blocks.add(
-            "被引用的消息",
-            f"{target.text}{target_suffix}",
-            f' 发送者="{people.who(target.user_id, target.sender_name, is_self=target.is_self)}" '
-            f'时间="{_ts(target.sent_at)}"{number}',
-        )
+        blocks.add("被引用的消息", f"{target.text}{target_suffix}", quoted_attrs(target, people) + number)
 
     if group_id is not None:
         others = {trigger.user_id, target.user_id, *mentioned} - {self_id}

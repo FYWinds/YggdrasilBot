@@ -12,7 +12,14 @@ from pydantic_ai import Agent
 from pydantic_ai.usage import UsageLimits
 
 from yggdrasil.agent.budget import ToolBudget
-from yggdrasil.agent.context import PRIVATE_BLOCK, BuiltContext, private_chat, quoted_message, trigger_message
+from yggdrasil.agent.context import (
+    PRIVATE_BLOCK,
+    BuiltContext,
+    private_chat,
+    quoted_attrs,
+    quoted_message,
+    trigger_message,
+)
 from yggdrasil.agent.deps import Deps, Handles, OpsState, QuotedMessage
 from yggdrasil.agent.tools.base import ToolFailures
 from yggdrasil.core.log import LOGGER
@@ -46,10 +53,11 @@ async def _read(incoming: Incoming, instruction: str, deps: Deps, nonce: str) ->
     bot_name = deps.settings.persona.name
     trigger, quoted = trigger_message(incoming, deps.self_id), await quoted_message(incoming, deps.self_id)
     shown = [m for m in (quoted, trigger) if m is not None]
+    wanted = [u for m in shown for u in normalize(m.segments).mentions] + ([quoted.user_id] if quoted else [])
     try:
         people = await resolve(
             incoming.group_id,
-            [u for m in shown for u in normalize(m.segments).mentions],
+            wanted,
             bot_name=bot_name,
             self_id=deps.self_id,
             texts=[instruction],
@@ -57,7 +65,9 @@ async def _read(incoming: Incoming, instruction: str, deps: Deps, nonce: str) ->
     except Exception:
         LOGGER.exception("name lookup failed")
         people = People(bot_name, self_ids=frozenset({deps.self_id}))
+    about = ""
     if quoted is not None:
+        about = quoted_attrs(quoted, people)
         text = normalize(quoted.segments, people.mention).text + deps.handles.register(quoted.segments, urls=True)
         ops.quoted = QuotedMessage(quoted.qq_message_id, quoted.is_self, text)
     words = people.mentions(instruction).strip() or normalize(trigger.segments, people.mention).text
@@ -66,7 +76,7 @@ async def _read(incoming: Incoming, instruction: str, deps: Deps, nonce: str) ->
     if deps.notes.full:
         deps.notes.context = _display(incoming, private=bool(said))
     return BuiltContext(
-        _prompt(asked, ops.quoted, ops.held, nonce, said),
+        _prompt(asked, ops.quoted, about, ops.held, nonce, said),
         quoted or trigger,
         trigger,
         deps.handles,
@@ -95,15 +105,15 @@ def _display(incoming: Incoming, *, private: bool) -> QQContextDisplay:
     return QQContextDisplay(trigger=snapshot_of(incoming), quoted=quoted, blocks=blocks)
 
 
-def _prompt(instruction: str, quoted: QuotedMessage | None, held: str | None, nonce: str, said: str) -> str:
-    def block(tag: str, body: str) -> str:
-        return f"<{tag}-{nonce}>\n{body.replace(nonce, '*' * len(nonce))}\n</{tag}-{nonce}>"
+def _prompt(instruction: str, quoted: QuotedMessage | None, about: str, held: str | None, nonce: str, said: str) -> str:
+    def block(tag: str, body: str, attrs: str = "") -> str:
+        return f"<{tag}-{nonce}{attrs}>\n{body.replace(nonce, '*' * len(nonce))}\n</{tag}-{nonce}>"
 
     parts = []
     if said:
         parts.append(block(PRIVATE_BLOCK, said))
     if quoted is not None:
-        parts.append(block("被引用的消息", ("（你自己发的）" if quoted.is_self else "") + quoted.text))
+        parts.append(block("被引用的消息", quoted.text, about))
     if held is not None:
         parts.append(block("待确认的操作", held))
     parts.append(block("指令", instruction.strip()))
