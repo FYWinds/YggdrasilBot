@@ -61,7 +61,8 @@ class Stub:
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.server.daemon_threads = True
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        # serve_forever looks for a shutdown every 0.5 s by default, and every test here waits for one.
+        threading.Thread(target=self.server.serve_forever, args=(0.01,), daemon=True).start()
 
     def json(self, method: str, path: str, obj: Any, status: int = 200, delay: float = 0.0) -> None:
         body = json.dumps(obj, ensure_ascii=False).encode()

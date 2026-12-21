@@ -47,6 +47,11 @@ def _ctx(*, trigger: int | None = None, settings: Settings | None = None) -> Run
     return run_ctx(group_id=GROUP, user_id=20001, settings=settings, self_id=SELF, trigger_message_id=trigger)
 
 
+def _shows(result: str, ref: str) -> bool:
+    """Whether ``result`` names ``ref`` (``#1``, ``chunk:1``) itself, not only ``#10``."""
+    return re.search(rf"{re.escape(ref)}(?!\d)", result) is not None
+
+
 # --- expand_forward on the bot's own forwards ------------------------------------------------------
 
 
@@ -202,20 +207,20 @@ async def test_search_history_leaves_out_the_request_and_shows_only_the_matching
 
     result = str(await search_history(_ctx(trigger=777), "泰山"))
 
-    assert f"#{old}" in result
-    assert f"#{trigger}" not in result
+    assert _shows(result, f"#{old}")
+    assert not _shows(result, f"#{trigger}")
     assert "泰山怎么走" not in result
-    assert f"#{later}" not in result
+    assert not _shows(result, f"#{later}")
     assert "下雨" not in result
     # The matching chunk: the line with the word and its neighbours, not the whole conversation.
-    assert f"chunk:{matching}" in result
+    assert _shows(result, f"chunk:{matching}")
     assert "泰山的日出真的很好看" in result
     assert "闲聊第19句" in result
     assert "闲聊第21句" in result
     assert "闲聊第0句" not in result
     assert "闲聊第39句" not in result
     # Without the word: only when the vectors are close.
-    assert f"chunk:{unrelated}" not in result
+    assert not _shows(result, f"chunk:{unrelated}")
     assert "中午吃什么" not in result
     assert f"topic:{close}" in result
     assert len(result) < 1500
@@ -252,8 +257,8 @@ async def test_search_history_shows_a_line_once_and_ignores_asking_words(history
 
     assert f"chunk:{chunk}" in result
     assert result.count("老王是泰山脚下开民宿的") == 1
-    assert f"#{said}" not in result
-    assert f"#{asking}" not in result
+    assert not _shows(result, f"#{said}")
+    assert not _shows(result, f"#{asking}")
 
 
 async def test_search_history_keeps_message_hits_a_chunk_does_not_show_whole(history: None, search_space: int) -> None:
@@ -334,8 +339,8 @@ async def test_search_history_for_a_person_keeps_only_the_chunks_with_a_message_
 
     result = str(await search_history(_ctx(), "泰山", user_id=20003))
 
-    assert f"chunk:{involving}" in result
-    assert f"chunk:{unrelated}" not in result
+    assert _shows(result, f"chunk:{involving}")
+    assert not _shows(result, f"chunk:{unrelated}")
     assert "泰山门票" not in result
 
 
@@ -353,7 +358,7 @@ async def test_recent_chat_never_starts_inside_a_multi_line_message(history: Non
     result = str(await recent_chat(_ctx(settings=settings), minutes=60))
 
     assert re.match(r"^\[\d{2}-\d{2} \d{2}:\d{2}\] #\d+ ", result)
-    assert f"#{long}" not in result  # dropped whole, not cut in half
+    assert not _shows(result, f"#{long}")  # dropped whole, not cut in half
     assert "第39行" not in result
     assert "后面的第0条消息" in result
     assert "后面的第9条消息" in result

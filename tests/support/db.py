@@ -1,4 +1,4 @@
-"""Rows for database tests (marked ``db``; see tests/conftest.py)."""
+"""Rows for database tests (marked ``db``; see tests/fixtures.py)."""
 
 import math
 import uuid
