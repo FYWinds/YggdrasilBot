@@ -16,6 +16,7 @@ from pydantic_ai import ModelRetry
 from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, RetryPromptPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 from pydantic_ai.usage import UsageLimits
+from pydantic_ai.workspaces import WorkspaceError
 
 from tests.support.agent import run_ctx
 from tests.support.files import color_of, colors, png
@@ -352,6 +353,8 @@ async def test_a_tall_screenshot_goes_out_at_its_own_size_and_is_moderated_at_th
 async def test_a_finished_jobs_pictures_are_attached_after_the_sections(monkeypatch: pytest.MonkeyPatch) -> None:
     class Workspace:
         async def read_bytes(self, path: str) -> bytes:
+            if path == "/workspace/lost.png":
+                raise WorkspaceError("sandboxd went away")  # what the backend raises when the transfer breaks
             return {"/workspace/shot.png": png("blue")}[path]
 
         async def aclose(self) -> None:
@@ -379,11 +382,12 @@ async def test_a_finished_jobs_pictures_are_attached_after_the_sections(monkeypa
         created_at=0.0,
         deadline=0.0,
         status="succeeded",
-        images=[{"path": "/workspace/shot.png", "caption": "效果"}],
+        images=[{"path": "/workspace/lost.png"}, {"path": "/workspace/shot.png", "caption": "效果"}],
     )
     run = Run([_answer(("做好了", []))])
     inv = report.ReportInvocator(run.qq, job, UNMODERATED)
     deps = run.deps()
-    assert await inv._attach_images(deps) == []  # pyright: ignore[reportPrivateUsage]
+    notes = await inv._attach_images(deps)  # pyright: ignore[reportPrivateUsage]
+    assert notes == ["/workspace/lost.png 读不出来（sandboxd went away）"]  # one lost picture, not the whole report
     assert await run.execute(inv, deps) == "ok"
     assert run.nodes()[:2] == ["做好了", "效果:blue"]

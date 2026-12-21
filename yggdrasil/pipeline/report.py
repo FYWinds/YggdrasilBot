@@ -10,6 +10,7 @@ from pydantic_ai import Agent, Tool
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.messages import ModelMessage, UserContent
 from pydantic_ai.usage import RunUsage
+from pydantic_ai.workspaces import WorkspaceError
 
 from yggdrasil.agent.deps import Deps, Handles
 from yggdrasil.agent.skills import draw, skill_names, skills_for
@@ -298,7 +299,7 @@ class ReportInvocator:
                     await attach_image(deps, blob, caption)
                 except ToolError as e:
                     notes.append(f"{path}：{e}")
-                except (OSError, SandboxError) as e:
+                except (OSError, SandboxError, WorkspaceError) as e:
                     notes.append(f"{path} 读不出来（{e}）")
         finally:
             await backend.aclose()
