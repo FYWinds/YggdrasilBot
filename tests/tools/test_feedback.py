@@ -5,28 +5,24 @@ from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 import pytest
-from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart, ToolReturnPart
-from pydantic_ai.models.function import AgentInfo
-from pydantic_ai.usage import UsageLimits
+from pydantic_ai.messages import ToolCallPart
 from sqlalchemy import delete, select
 
 from tests.support.agent import run_ctx
 from tests.support.db import insert_message
 from tests.support.groups import fresh_group
-from tests.support.models import streaming_model
 from tests.support.qq import FakeQQ, incoming
+from tests.support.run import CHAT, Script, quiet_ports
+from tests.support.run import answer as reply
 from yggdrasil import runtime
 from yggdrasil.agent.tools import feedback
 from yggdrasil.db.models import Feedback, Invocation
 from yggdrasil.db.models import Message as StoredMessage
 from yggdrasil.db.session import get_session
-from yggdrasil.llm.registry import ResolvedModel
-from yggdrasil.moderation.guard import Verdict
 from yggdrasil.pipeline import invoke
 from yggdrasil.qq.model import Login, Message, Sender
 from yggdrasil.qq.segments import text as text_seg
 from yggdrasil.settings import Settings
-from yggdrasil.triggers.index import Resolved
 
 pytestmark = pytest.mark.db
 
@@ -139,72 +135,38 @@ async def test_a_run_records_only_a_few_and_none_without_a_summary() -> None:
     assert len(_told(qq)) == 1
 
 
-async def _reply_to_an_answer(
-    monkeypatch: pytest.MonkeyPatch,
-    respond: Callable[[list[ModelMessage], AgentInfo], ModelResponse],
-    words: str,
-    answer: int,
-    **tools: Any,
-) -> tuple[invoke.Invocator, FakeQQ]:
-    """ALICE replies ``words`` to the bot's message ``answer``; the chat run's model is ``respond`` and its
-    ``tools`` settings are as given."""
-
-    def chat_model(task: str, **_: Any) -> ResolvedModel:
-        return ResolvedModel(task, streaming_model(respond), {}, UsageLimits(), "test")
-
-    async def moderate(stage: str, *_a: Any, **_k: Any) -> Verdict:
-        return Verdict(stage, "Skipped", 0.0)
-
-    async def react(*_a: Any, **_k: Any) -> None:
-        return None
-
-    monkeypatch.setattr(invoke, "chat_model", chat_model)
-    monkeypatch.setattr(invoke, "moderate", moderate)
-    monkeypatch.setattr(invoke, "react", react)
+async def _reply_to_an_answer(script: Script, words: str, answer: int, **tools: Any) -> tuple[invoke.Invocator, FakeQQ]:
+    """ALICE replies ``words`` to the bot's message ``answer``; the chat run's ``tools`` settings are as given."""
     qq = FakeQQ({"login": Login(BOT, "Yggdrasil")}, self_id=BOT)
     quoted = Message(answer, GROUP, Sender(BOT, "Yggdrasil"), 1760000000, [text_seg("总结")])
     m = incoming(words, group_id=GROUP, user_id=ALICE, self_id=BOT, message_id=answer + 1, to_me=True, reply=quoted)
     settings = Settings.model_validate({"moderation": {"enabled": False}, "tools": tools})
-    resolved = Resolved("chat", 2, "", (), "quoted_or_self", 0, False)
-    inv = invoke.Invocator(qq, m, resolved, "chat", words, settings, GROUP)
+    ports = quiet_ports(script, rows=True)
+    inv = invoke.Invocator(qq, m, CHAT, "chat", words, settings, GROUP, ports=ports)
     assert await inv.run() == "ok"
     return inv, qq
 
 
-async def test_a_remark_in_reply_to_an_answer_names_that_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_remark_in_reply_to_an_answer_names_that_answer() -> None:
     """Through the pipeline: the model hears a complaint in a reply to one of the bot's messages and records it."""
     answer = 5001
+    remark = {"kind": "answer", "summary": "说上一条总结漏了重点", "quote": "你这总结漏了最重要的一条"}
+    script = Script(ToolCallPart("record_feedback", remark), reply("plain", "记下了，抱歉"))
+    inv, qq = await _reply_to_an_answer(script, "你这总结漏了最重要的一条", answer)
 
-    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-        assert "record_feedback" in {tool.name for tool in info.function_tools}  # on unless switched off
-        assert "record_feedback" in (info.instructions or "")
-        if any(isinstance(part, ToolReturnPart) for message in messages for part in message.parts):
-            reply = {"mode": "plain", "sections": [{"content": "记下了，抱歉"}]}
-            return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, reply)])
-        args = {"kind": "answer", "summary": "说上一条总结漏了重点", "quote": "你这总结漏了最重要的一条"}
-        return ModelResponse(parts=[ToolCallPart("record_feedback", args)])
-
-    inv, qq = await _reply_to_an_answer(monkeypatch, respond, "你这总结漏了最重要的一条", answer)
-
+    assert "record_feedback" in script.tools[0]  # on unless switched off
+    assert "record_feedback" in script.instructions[0]
     [row] = await _stored()
     assert (row.about_qq_message_id, row.invocation_id, row.user_id) == (answer, inv.invocation_id, ALICE)
     assert [to for to, _ in _told(qq)] == [OWNER]
 
 
-async def test_switched_off_a_run_has_no_tool_for_it_and_is_not_told_to_record(monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: list[AgentInfo] = []
+async def test_switched_off_a_run_has_no_tool_for_it_and_is_not_told_to_record() -> None:
+    script = Script(reply("plain", "抱歉，我再看看"))
+    _, qq = await _reply_to_an_answer(script, "你这总结漏了最重要的一条", 5101, feedback=False)
 
-    def respond(_: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-        seen.append(info)
-        reply = {"mode": "plain", "sections": [{"content": "抱歉，我再看看"}]}
-        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, reply)])
-
-    _, qq = await _reply_to_an_answer(monkeypatch, respond, "你这总结漏了最重要的一条", 5101, feedback=False)
-
-    [info] = seen
-    offered = {tool.name for tool in info.function_tools}
-    assert "recall_message" in offered  # the other action tool stays
-    assert "record_feedback" not in offered
-    assert "record_feedback" not in (info.instructions or "")
+    assert "recall_message" in script.tools[0]  # the other action tool stays
+    assert "record_feedback" not in script.tools[0]
+    assert "record_feedback" not in script.instructions[0]
     assert await _stored() == []
     assert _told(qq) == []

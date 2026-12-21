@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 
 from tests.support.qq import incoming
+from tests.support.run import without_database
 from yggdrasil.agent import context
 from yggdrasil.agent.deps import Handles
 from yggdrasil.ingest.normalize import normalize
@@ -61,32 +62,7 @@ def test_normalize_mentions() -> None:
 
 @pytest.fixture
 def offline(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``build_context`` without a database: fixed names, no glossary, profiles or topics, nothing to flush."""
-
-    async def resolve(group_id: int | None, user_ids: Any, *, bot_name: str, self_id: int | None, texts: Any) -> People:
-        assert set(user_ids) >= {FRIEND, SELF}
-        return People(bot_name, {FRIEND: "阿明"}, frozenset({self_id} if self_id else ()))
-
-    async def nothing(*_: Any, **__: Any) -> Any:
-        return []
-
-    async def no_profiles(*_: Any) -> dict[int, Any]:
-        return {}
-
-    async def no_row(*_: Any) -> None:
-        return None
-
-    async def no_rows(*_: Any) -> dict[int, Any]:
-        return {}
-
-    monkeypatch.setattr(context, "resolve", resolve)
-    monkeypatch.setattr(context, "_glossary_hits", nothing)
-    monkeypatch.setattr(context.WRITER, "flush", nothing)
-    monkeypatch.setattr(search, "recent_messages", nothing)
-    monkeypatch.setattr(search, "find_by_qq_id", no_row)
-    monkeypatch.setattr(search, "find_by_qq_ids", no_rows)
-    monkeypatch.setattr(search, "profiles", no_profiles)
-    monkeypatch.setattr(search, "open_topics", nothing)
+    without_database(monkeypatch, {FRIEND: "阿明"})
 
 
 def _event(segs: list[Segment] | str, reply: Message | None = None, *, message_id: int = 1) -> Incoming:

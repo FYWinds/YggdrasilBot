@@ -28,7 +28,7 @@ from yggdrasil.execution import recalls
 from yggdrasil.execution.runner import RunExecutor, RunPorts, RunSpec
 from yggdrasil.ingest.normalize import normalize
 from yggdrasil.llm.errors import describe
-from yggdrasil.llm.registry import TaskNotConfigured, chat_model
+from yggdrasil.llm.registry import TaskNotConfigured
 from yggdrasil.media import inline_images
 from yggdrasil.ops import panel
 from yggdrasil.ops.tools import ops_tools
@@ -133,8 +133,9 @@ async def run_ops(
     if incoming.user_id not in snap.superusers:
         return "failed"
     settings = snap.settings(group_id)
+    ports = ports or RunPorts()
     try:
-        resolved = chat_model("ops", default_limits=UsageLimits(request_limit=10, tool_calls_limit=12))
+        resolved = ports.model("ops", default_limits=UsageLimits(request_limit=10, tool_calls_limit=12))
     except TaskNotConfigured:
         await _send(qq, incoming, "ops 任务还没有配置模型，先在控制台的模型路由里配置。")
         return "failed"
@@ -153,7 +154,7 @@ async def run_ops(
             trigger_message_id=incoming.message_id,
             watch=watch,
             ports=ports,
-            billable_tokens=lambda: 0,
+            billed=False,
         )
         executor.notes.bot = (ident.self_id, settings.persona.name)
         deps = Deps(
@@ -219,13 +220,11 @@ async def run_ops(
                     mod_text=None,
                 )
             )
-            if outcome.kind == "stopped":
-                return "cancelled"
-            assert outcome.result is not None
+            if outcome.result is None:
+                return outcome.status
             reply = outcome.result.output
             result_status = await _deliver(executor, incoming, reply, deps, settings.interaction)
-            await executor.finish(result_status, None, reply=reply.model_dump())
-            return result_status
+            return await executor.finish(result_status, None, reply=reply.model_dump())
 
         async def _on_error(exc: Exception) -> None:
             error = describe(exc)[:300]

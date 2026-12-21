@@ -3,39 +3,33 @@
 import asyncio
 from collections.abc import AsyncIterator
 from typing import Any
-from uuid import uuid4
 
 import pytest
 from pydantic_ai import Agent, RunContext, Tool
-from pydantic_ai.messages import ModelMessage, ModelResponse, ToolReturnPart
-from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
-from pydantic_ai.usage import UsageLimits
+from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
+from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from tests.support.groups import fresh_group
-from tests.support.qq import FakeQQ, incoming
+from tests.support.qq import FakeQQ
+from tests.support.run import Script, answer, quiet_ports, resolved_model
 from yggdrasil.agent.deps import Deps, Handles
 from yggdrasil.execution import record
-from yggdrasil.execution.runner import RunPorts
-from yggdrasil.llm.registry import ResolvedModel
+from yggdrasil.execution.runner import RunExecutor
 from yggdrasil.llm.streaming import INVISIBLE_RUN, MeteredModel, drain_events
-from yggdrasil.moderation.guard import Verdict
-from yggdrasil.pipeline import invoke
+from yggdrasil.pipeline.reply import run_reply
 from yggdrasil.qq.model import Login
 from yggdrasil.settings import Settings
 from yggdrasil.transcript.capture import UNFINISHED, TranscriptRecorder, entries
 from yggdrasil.transcript.notes import TraceNotes
 from yggdrasil.transcript.schema import TextPart
 from yggdrasil.transcript.store import LiveWriter
-from yggdrasil.triggers.index import Resolved
 
 GROUP, SELF, ALICE = fresh_group(), 10001, 20001
-CHAT = Resolved("chat", 2, "", (), "quoted_or_self", 0, False)
-FORWARD = '{"mode": "forward", "sections": [{"content": "答案"}]}'
 # The writer's intervals and the waits below pass on a simulated clock, in order: a slow machine changes nothing.
 pytestmark = pytest.mark.looptime
 
 
-async def test_the_console_follows_a_run_that_waits_on_a_tool(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_the_console_follows_a_run_that_waits_on_a_tool() -> None:
     saves: list[tuple[bool, list[str]]] = []  # (live, what the transcript held)
     rows: list[tuple[str, int]] = []  # (status, input tokens) written to the invocation's row
     waiting, release = asyncio.Event(), asyncio.Event()
@@ -52,22 +46,8 @@ async def test_the_console_follows_a_run_that_waits_on_a_tool(monkeypatch: pytes
     async def finish_row(_id: Any, status: str, _error: Any, meta: record.Meta, *_a: Any, **_k: Any) -> None:
         rows.append((status, meta.tokens_in))
 
-    async def moderate(stage: str, *_a: Any, **_k: Any) -> Verdict:
-        return Verdict(stage, "Skipped", 0.0)
-
     async def nothing(*_a: Any, **_k: Any) -> None:
         return None
-
-    ports = RunPorts(
-        moderate=moderate,
-        react=nothing,
-        progress_row=progress_row,
-        finish_row=finish_row,
-        save_transcript=save_invocation,
-        add_tokens=nothing,
-        live_interval_s=0.01,
-    )
-    monkeypatch.setattr(invoke.Invocator, "deliver", nothing)
 
     async def wait(_ctx: RunContext[Deps]) -> str:
         """Wait."""
@@ -75,31 +55,28 @@ async def test_the_console_follows_a_run_that_waits_on_a_tool(monkeypatch: pytes
         await release.wait()
         return "好了"
 
-    async def stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[DeltaToolCalls]:
-        if any(isinstance(p, ToolReturnPart) for m in messages for p in m.parts):
-            yield {0: DeltaToolCall(name=info.output_tools[0].name, json_args=FORWARD)}
-        else:
-            yield {0: DeltaToolCall(name="wait", json_args="{}")}
-
-    def never(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
-        raise AssertionError("agents stream")
-
     settings = Settings()
     qq = FakeQQ({"login": Login(SELF, "Yggdrasil")}, self_id=SELF)
-    m = incoming("问个问题", group_id=GROUP, user_id=ALICE, self_id=SELF, message_id=7, to_me=True)
-    inv = invoke.Invocator(qq, m, CHAT, "chat", "", settings, GROUP, ports=ports)
-    inv.exec.invocation_id = uuid4()
-    model = FunctionModel(never, stream_function=stream)
-    resolved = ResolvedModel("chat", model, {}, UsageLimits(), "test")
+    ports = quiet_ports(
+        progress_row=progress_row, finish_row=finish_row, save_transcript=save_invocation, live_interval_s=0.01
+    )
+    ex = RunExecutor(qq, "chat", settings, GROUP, user_id=ALICE, trigger_message_id=7, ports=ports)
 
-    async def _run(_inv: invoke.Invocator) -> str:
-        agent = inv._agent(resolved, tools=[Tool(wait)], capabilities=[], instructions="")  # pyright: ignore[reportPrivateUsage]
-        deps = Deps(qq, GROUP, ALICE, settings, Handles(), "chat")
-        return await inv._execute(agent, "问个问题", deps, resolved, "问个问题")  # pyright: ignore[reportPrivateUsage]
+    async def body() -> str:
+        await ex.start_row("问个问题")
+        return await run_reply(
+            ex,
+            model=resolved_model(Script(ToolCallPart("wait", {}), answer())),
+            tools=[Tool(wait)],
+            capabilities=[],
+            instructions="",
+            prompt="问个问题",
+            deps=Deps(qq, GROUP, ALICE, settings, Handles(), "chat"),
+            mod_text="问个问题",
+        )
 
-    monkeypatch.setattr(invoke.Invocator, "_run", _run)
     async with asyncio.timeout(5):
-        task = asyncio.create_task(inv.run())
+        task = asyncio.create_task(ex.run(body, on_error=nothing))
         await waiting.wait()
         await asyncio.sleep(0.1)
         # The request and the model's tool call are there; the tool is still running, so it has no result yet.

@@ -1,8 +1,5 @@
-"""Compositional agent run executor with explicit ports (``RunPorts``).
-
-Every run kind (chat/tldr, job report, ops) composes a :class:`RunExecutor` instead of inheriting a monolithic base
-class. Ports default to production implementations and can be injected directly in tests without monkeypatching.
-"""
+"""One agent run, whatever kind it is (chat / tldr, job report, ops): its row, live transcript, reactions, input
+moderation, stopping and accounting. What it touches outside comes in as ``RunPorts``; tests pass fakes there."""
 
 import asyncio
 import contextlib
@@ -26,9 +23,9 @@ from yggdrasil.core.metrics import INVOCATION_ACK_LATENCY, INVOCATION_DURATION, 
 from yggdrasil.core.telemetry import TRACER, current_trace_id
 from yggdrasil.delivery.notify import notify_admins
 from yggdrasil.delivery.send import react, send_reply_text
-from yggdrasil.execution import recalls, record
+from yggdrasil.execution import recalls, record, tokens
 from yggdrasil.llm.errors import describe
-from yggdrasil.llm.registry import ResolvedModel
+from yggdrasil.llm.registry import ResolvedModel, chat_model
 from yggdrasil.llm.streaming import RUN_STATS, RunStats, drain_events
 from yggdrasil.media import keep_context_images
 from yggdrasil.moderation.guard import Verdict, moderate
@@ -39,14 +36,11 @@ from yggdrasil.transcript.capture import TranscriptRecorder
 from yggdrasil.transcript.notes import TraceNotes
 
 
-async def _noop_tokens(_group_id: int | None, _tokens: int) -> None:
-    return None
-
-
 @dataclass(frozen=True)
 class RunPorts:
-    """Explicit I/O seams for :class:`RunExecutor`. Pass fakes in tests instead of monkeypatching module globals."""
+    """What a run does outside itself, by default the real thing."""
 
+    model: Callable[..., ResolvedModel] = chat_model
     moderate: Callable[..., Awaitable[Verdict]] = moderate
     react: Callable[..., Awaitable[None]] = react
     say: Callable[..., Awaitable[None]] = send_reply_text
@@ -56,7 +50,7 @@ class RunPorts:
     save_verdict: Callable[..., Awaitable[None]] = record.save_verdict
     save_transcript: Callable[..., Awaitable[None]] = transcripts.save_invocation
     keep_images: Callable[..., Awaitable[None]] = keep_context_images
-    add_tokens: Callable[[int | None, int], Awaitable[None]] = _noop_tokens
+    add_tokens: Callable[[int | None, int], Awaitable[None]] = tokens.add
     close_bridge: Callable[[Deps], Awaitable[None]] = bridge.close_run
     notify_admins: Callable[[QQ, str], Awaitable[None]] = notify_admins
     live_interval_s: float = 2.0
@@ -78,9 +72,9 @@ class RunSpec[R]:
 
 @dataclass(slots=True)
 class RunOutcome[R]:
-    kind: Literal["ok", "stopped", "blocked_input"]
+    status: Literal["ok", "cancelled", "blocked_input"]  # recorded already, unless ok
     input_verdict: Verdict
-    result: AgentRunResult[R] | None = None
+    result: AgentRunResult[R] | None = None  # set when ok
 
 
 def _cancelling() -> bool:
@@ -104,7 +98,7 @@ def stop(invocation_id: UUID, why: str, notice: str | None = None) -> bool:
 
 
 class RunExecutor:
-    """Shared lifecycle machinery composed by chat/tldr, job report, and ops runs."""
+    """The lifecycle of one run. ``billed``: what it spends counts against the group's daily token budget."""
 
     def __init__(
         self,
@@ -119,8 +113,7 @@ class RunExecutor:
         rule_id: int | None = None,
         watch: recalls.Watch | None = None,
         ports: RunPorts | None = None,
-        on_account: Callable[[str, RunUsage, Deps, RunStats], None] | None = None,
-        billable_tokens: Callable[[], int] | None = None,
+        billed: bool = True,
     ) -> None:
         self.qq = qq
         self.handler = handler
@@ -131,8 +124,7 @@ class RunExecutor:
         self.trigger_message_id = trigger_message_id
         self.rule_id = rule_id
         self.ports = ports or RunPorts()
-        self._on_account = on_account
-        self._billable_tokens = billable_tokens
+        self._billed = billed
 
         self.started = time.perf_counter()
         self.meta = record.Meta()
@@ -207,7 +199,7 @@ class RunExecutor:
         skipped = Verdict("input", "Skipped", 0.0)
         if self.watch.stopped:
             await self.stopped()
-            return RunOutcome("stopped", skipped)
+            return RunOutcome("cancelled", skipped)
         deps, model = spec.deps, spec.model
         run_usage = RunUsage()
         run_stats = RunStats()
@@ -259,7 +251,7 @@ class RunExecutor:
 
         if self.watch.stopped:
             await self.stopped()
-            return RunOutcome("stopped", v_in)
+            return RunOutcome("cancelled", v_in)
 
         if blocked is not None:
             await self.signal(self.settings.interaction.review_emoji, "这条消息没有通过审核，没有处理。")
@@ -291,22 +283,20 @@ class RunExecutor:
             return
         await self.ports.save_verdict(self.invocation_id, v)
 
-    async def finish(self, status: str, error: str | None, **extra: object) -> None:
-        """Persist the invocation outcome first, then record daily token usage best-effort (M3)."""
+    async def finish(self, status: str, error: str | None, **extra: object) -> str:
+        """Record the outcome, then bill what was spent (best effort: the row must not depend on Redis); returns
+        ``status``."""
         self._finished = True
         self.meta.total_s = self.elapsed()
         if self.invocation_id is not None:
             await self.ports.finish_row(self.invocation_id, status, error, self.meta, self.ack_kind, **extra)
-        tokens = (
-            self._billable_tokens()
-            if self._billable_tokens is not None
-            else (self.meta.tokens_in + self.meta.tokens_out)
-        )
-        if tokens > 0:
+        spent = self.meta.tokens_in + self.meta.tokens_out
+        if self._billed and spent > 0:
             try:
-                await self.ports.add_tokens(self.group_id, tokens)
+                await self.ports.add_tokens(self.group_id, spent)
             except Exception:
                 LOGGER.warning("token billing failed after finishing invocation {}", self.invocation_id)
+        return status
 
     async def stopped(self, **extra: object) -> str:
         """The run was told to stop before the answer went out (its trigger was recalled, an admin stopped it): no
@@ -314,8 +304,7 @@ class RunExecutor:
         LOGGER.info("{} run of trigger {} stopped: {}", self.handler, self.trigger_message_id, self.watch.stopped)
         if self.watch.notice:
             await self._tell(self.watch.notice)
-        await self.finish("cancelled", self.watch.stopped, **extra)
-        return "cancelled"
+        return await self.finish("cancelled", self.watch.stopped, **extra)
 
     @staticmethod
     def tally(meta: record.Meta, model_label: str, usage: RunUsage, deps: Deps) -> None:
@@ -342,8 +331,6 @@ class RunExecutor:
         self.meta.model_names = stats.models
         self.meta.ttft_s = stats.ttft
         self.meta.tokens_per_s = stats.tokens_per_s
-        if self._on_account is not None:
-            self._on_account(model_label, usage, deps, stats)
 
     async def _write_live(self) -> None:
         if self.invocation_id is None:

@@ -8,21 +8,19 @@ from typing import cast
 
 import pytest
 from pydantic_ai import RunContext
-from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
-from pydantic_ai.models.function import AgentInfo
+from pydantic_ai.messages import ToolCallPart
 from pydantic_ai.models.test import TestModel
-from pydantic_ai.usage import RunUsage, UsageLimits
+from pydantic_ai.usage import RunUsage
 from sqlalchemy import delete, select
 
 from tests.support.groups import fresh_group
-from tests.support.models import prompt_of, streaming_model
 from tests.support.qq import FakeQQ, incoming
+from tests.support.run import Script, quiet_ports
 from yggdrasil import runtime
 from yggdrasil.agent.deps import Deps, Handles, OpsState
 from yggdrasil.db.models import ConfigAudit, Invocation, Provider, UserAlias
 from yggdrasil.db.session import get_session
 from yggdrasil.ingest.writer import IncomingMessage
-from yggdrasil.llm.registry import ResolvedModel
 from yggdrasil.ops import agent as ops_agent
 from yggdrasil.ops import panel
 from yggdrasil.ops.tools import api_call, api_reference, confirm_pending, ops_tools
@@ -32,6 +30,7 @@ from yggdrasil.qq.model import Login, Message, Sender
 from yggdrasil.settings import Settings
 
 OWNER, BOT = 39001, 10002
+SAID = ToolCallPart("final_result", {"mode": "reply", "text": "好"})
 
 
 @pytest.fixture(autouse=True)
@@ -158,54 +157,34 @@ async def test_the_reference_of_an_area_shows_how_to_call_it_and_what_waits_for_
 
 
 @pytest.mark.db
-async def test_only_an_instruction_that_says_so_may_confirm_the_held_call(
-    snapshot: Callable[..., runtime.Snapshot], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    snapshot(superusers=frozenset({OWNER}))
-    seen: list[tuple[set[str], str]] = []
-
-    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-        seen.append(({tool.name for tool in info.function_tools}, prompt_of(messages)))
-        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"mode": "reply", "text": "好"})])
-
-    def model(task: str, **_: object) -> ResolvedModel:
-        return ResolvedModel(task, streaming_model(respond), {}, UsageLimits(), "test")
-
-    monkeypatch.setattr(ops_agent, "chat_model", model)
+async def test_only_an_instruction_that_says_so_may_confirm_the_held_call() -> None:
+    script = Script(SAID, SAID)
     qq = FakeQQ({"login": Login(BOT, "Yggdrasil")}, self_id=BOT)
     await api_call(_ctx(), "DELETE", "/providers/1")
     try:
         for words in ("供应商有哪些", "确认"):
-            await ops_agent.run_ops(qq, incoming(words, group_id=None, user_id=OWNER, self_id=BOT), words)
+            m = incoming(words, group_id=None, user_id=OWNER, self_id=BOT)
+            await ops_agent.run_ops(qq, m, words, ports=quiet_ports(script, rows=True))
     finally:
         async with get_session() as s:
             await s.execute(delete(Invocation).where(Invocation.user_id == OWNER))
 
-    (other_tools, other_prompt), (confirm_tools, confirm_prompt) = seen
-    assert "confirm_pending" not in other_tools
-    assert "/providers/1" not in other_prompt
-    assert "confirm_pending" in confirm_tools
-    assert "/providers/1" in confirm_prompt  # the model is shown what it would be confirming
+    other, confirming = script.tools
+    assert "confirm_pending" not in other
+    assert "/providers/1" not in script.prompts[0]
+    assert "confirm_pending" in confirming
+    assert "/providers/1" in script.prompts[1]  # the model is shown what it would be confirming
 
 
 @pytest.mark.db
 async def test_the_instruction_is_read_like_a_chat_request(
-    snapshot: Callable[..., runtime.Snapshot], monkeypatch: pytest.MonkeyPatch, recorded: list[IncomingMessage]
+    snapshot: Callable[..., runtime.Snapshot], recorded: list[IncomingMessage]
 ) -> None:
     """Prod, 2026-12-10: "ops 封禁 @someone 240s" reached the model as "封禁 240s", and a screenshot not at all."""
     group, member = fresh_group(), 21001
     snapshot(groups={group: runtime.GroupInfo(group, "g", True, {})}, superusers=frozenset({OWNER}))
-    seen: list[tuple[set[str], str]] = []
-
-    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-        seen.append(({tool.name for tool in info.function_tools}, prompt_of(messages)))
-        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"mode": "reply", "text": "好"})])
-
-    def model(task: str, **_: object) -> ResolvedModel:
-        return ResolvedModel(task, streaming_model(respond), {}, UsageLimits(), "test")
-
-    monkeypatch.setattr(ops_agent, "chat_model", model)
-    qq = FakeQQ({"login": Login(BOT, "Yggdrasil"), "react": None}, self_id=BOT)
+    script = Script(SAID)
+    qq = FakeQQ({"login": Login(BOT, "Yggdrasil")}, self_id=BOT)
     quoted = Message(
         41, group, Sender(member, "阿明"), 1760000000, [seg.text("看这个"), seg.image("https://x.invalid/a.png")]
     )
@@ -220,45 +199,37 @@ async def test_the_instruction_is_read_like_a_chat_request(
         s.add(UserAlias(group_id=group, user_id=member, name="阿明"))
     try:
         m = incoming(said, group_id=group, user_id=OWNER, self_id=BOT, message_id=42, to_me=True, reply=quoted)
-        await ops_agent.run_ops(qq, m, f"封禁 @{member} 240s")  # the arguments as the trigger cuts them
+        ports = quiet_ports(script, rows=True)
+        await ops_agent.run_ops(qq, m, f"封禁 @{member} 240s", ports=ports)  # as the trigger cuts the arguments
     finally:
         async with get_session() as s:
             await s.execute(delete(Invocation).where(Invocation.group_id == group))
             await s.execute(delete(UserAlias).where(UserAlias.group_id == group))
 
-    [(tools, prompt)] = seen
+    [tools], [prompt] = script.tools, script.prompts
     assert f"封禁 @阿明({member}) 240s (img#2)" in prompt  # who, by name and number, and the picture sent along
     assert "看这个[图片] (img#1)" in prompt  # the quoted message with its picture
     assert f'发送者="阿明({member})"' in prompt  # and who wrote it: "ops 封禁他" means them
-    assert tools >= {"view_image", "expand_forward", "read_file", "read_url"}
+    assert tools.keys() >= {"view_image", "expand_forward", "read_file", "read_url"}
     assert "recall_message" not in tools  # the quoted message is not one of the bot's own
 
 
 @pytest.mark.db
 @pytest.mark.usefixtures("recorded")
 async def test_replying_to_one_of_the_bots_messages_lets_ops_recall_it(
-    snapshot: Callable[..., runtime.Snapshot], monkeypatch: pytest.MonkeyPatch
+    snapshot: Callable[..., runtime.Snapshot],
 ) -> None:
     # v0.10.32 built the tool list before it had read the quoted message: the prompt said to recall, the tool was gone.
     group = fresh_group()
     snapshot(groups={group: runtime.GroupInfo(group, "g", True, {})}, superusers=frozenset({OWNER}))
-    offered: list[set[str]] = []
-
-    def respond(_messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-        offered.append({tool.name for tool in info.function_tools})
-        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"mode": "reply", "text": "好"})])
-
-    def model(task: str, **_: object) -> ResolvedModel:
-        return ResolvedModel(task, streaming_model(respond), {}, UsageLimits(), "test")
-
-    monkeypatch.setattr(ops_agent, "chat_model", model)
-    qq = FakeQQ({"login": Login(BOT, "Yggdrasil"), "react": None}, self_id=BOT)
+    script = Script(SAID)
+    qq = FakeQQ({"login": Login(BOT, "Yggdrasil")}, self_id=BOT)
     mine = Message(41, group, Sender(BOT, "Yggdrasil"), 1760000000, [seg.text("发错了的一条")])
     try:
         m = incoming("ops 撤回", group_id=group, user_id=OWNER, self_id=BOT, message_id=42, to_me=True, reply=mine)
-        await ops_agent.run_ops(qq, m, "撤回")
+        await ops_agent.run_ops(qq, m, "撤回", ports=quiet_ports(script, rows=True))
     finally:
         async with get_session() as s:
             await s.execute(delete(Invocation).where(Invocation.group_id == group))
 
-    assert "recall_message" in offered[0]
+    assert "recall_message" in script.tools[0]

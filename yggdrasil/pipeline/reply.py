@@ -1,7 +1,5 @@
-"""Shared ``BotReply`` helpers composed by chat/tldr (``pipeline.invoke``) and job reports (``pipeline.report``).
-
-Replaces the old ``ReportInvocator(Invocator)`` inheritance hierarchy with plain functions over :class:`RunExecutor`.
-"""
+"""A run that answers with a ``BotReply`` (chat / tldr in ``pipeline.invoke``, job reports in ``pipeline.report``):
+the agent, output moderation, delivery and what is recorded of it."""
 
 import contextlib
 import time
@@ -10,7 +8,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from opentelemetry import trace
 from pydantic_ai import Agent, ModelRetry, PromptedOutput, RunContext, Tool
 from pydantic_ai.capabilities import AbstractCapability
-from pydantic_ai.messages import ModelMessage
+from pydantic_ai.messages import ModelMessage, UserContent
 from pydantic_ai.usage import UsageLimits
 
 from yggdrasil.agent.budget import ToolBudget
@@ -20,14 +18,13 @@ from yggdrasil.agent.tools.base import ToolFailures
 from yggdrasil.agent.tools.images import check_reply_images, reply_images
 from yggdrasil.core.log import LOGGER
 from yggdrasil.delivery.forward import send_forward, strip_markdown
-from yggdrasil.delivery.send import MessageDropped, send_plain, send_reply_text
-from yggdrasil.execution.record import Meta
-from yggdrasil.execution.runner import RunExecutor, RunOutcome
+from yggdrasil.delivery.send import MessageDropped, send_plain
+from yggdrasil.execution.runner import RunExecutor, RunSpec
 from yggdrasil.llm.errors import refusal
 from yggdrasil.llm.registry import ResolvedModel
+from yggdrasil.moderation.guard import Verdict
 from yggdrasil.moderation.review import create_review
 from yggdrasil.pipeline import ack as ack_mod
-from yggdrasil.qq.client import QQ
 from yggdrasil.qq.state import identity, should_quote
 from yggdrasil.schema import BotReply, reply_format
 from yggdrasil.settings import Settings
@@ -70,27 +67,25 @@ def check_plain(record_handler: str, recorder: TranscriptRecorder, ctx: RunConte
 
 
 def build_reply_agent(
-    resolved_model: ResolvedModel,
+    executor: RunExecutor,
+    model: ResolvedModel,
     *,
-    handler: str,
-    record_handler: str,
     budget: ToolBudget,
-    recorder: TranscriptRecorder,
     tools: list[Tool[Deps]],
     capabilities: list[AbstractCapability[Deps]],
     instructions: str,
 ) -> Agent[Deps, BotReply]:
     """Build a ``BotReply`` agent with transcript recording, soft tool budget, reply repair, and output validators."""
-    prompted = resolved_model.prompted
+    prompted, recorder = model.prompted, executor.recorder
     agent = Agent(
-        resolved_model.model,
+        model.model,
         output_type=PromptedOutput(BotReply, template=False) if prompted else BotReply,
         deps_type=Deps,
         instructions=[instructions, reply_format()] if prompted else instructions,
         tools=tools,
         # The recorder sees every call, the budget's skipped ones too; the skipped ones reach no other wrapper.
         capabilities=[recorder, budget, ToolFailures(), ReplyRepair(), *capabilities],
-        name=handler,
+        name=executor.handler,
         retries=2,
     )
 
@@ -99,179 +94,191 @@ def build_reply_agent(
         return check_reply_images(ctx, reply)
 
     async def _validate_plain(ctx: RunContext[Deps], reply: BotReply) -> BotReply:
-        return check_plain(record_handler, recorder, ctx, reply)
+        return check_plain(executor.record_handler, recorder, ctx, reply)
 
     agent.output_validator(_validate_images)
     agent.output_validator(_validate_plain)
     return agent
 
 
-async def notify_refusal(
-    qq: QQ,
+async def run_reply(
+    executor: RunExecutor,
     *,
-    group_id: int | None,
-    user_id: int,
-    trigger_message_id: int,
-    settings: Settings,
-    exc: Exception,
-) -> bool:
+    model: ResolvedModel,
+    tools: list[Tool[Deps]],
+    capabilities: list[AbstractCapability[Deps]],
+    instructions: str,
+    prompt: str | list[UserContent],
+    deps: Deps,
+    mod_text: str,
+    history: list[ModelMessage] | None = None,
+    announce: Callable[[], Awaitable[None]] | None = None,
+    keep_session: Callable[[list[ModelMessage], Handles], Awaitable[None]] | None = None,
+) -> str:
+    """Ask ``model`` and see its answer through: moderated, delivered (or not), recorded. Returns the run's status.
+
+    ``mod_text`` is the request as moderation reads it. An answer that goes out is first kept with ``keep_session``,
+    then preceded by what ``announce`` sends."""
+    budget = budget_for(executor.settings, has_sandbox=deps.sandbox is not None, route_limits=model.route_limits)
+    outcome = await executor.execute(
+        RunSpec(
+            agent=build_reply_agent(
+                executor, model, budget=budget, tools=tools, capabilities=capabilities, instructions=instructions
+            ),
+            prompt=prompt,
+            deps=deps,
+            model=model,
+            limits=usage_limits_for(budget, model.route_limits),
+            mod_text=mod_text,
+            history=history,
+            workspace=deps.sandbox.backend if deps.sandbox is not None else None,
+        )
+    )
+    if outcome.result is None:
+        return outcome.status
+    reply = outcome.result.output
+    if reply.mode not in ("forward", "plain"):
+        return await _say_nothing(executor, deps, reply)
+
+    v_out = await _check_output(executor, mod_text, reply, outcome.input_verdict)
+    verdicts = {
+        "input_verdict": outcome.input_verdict.as_dict(),
+        "output_verdict": v_out.as_dict(),
+        "reply": reply.model_dump(),
+    }
+    if executor.watch.stopped:
+        return await executor.stopped(**verdicts)
+    if v_out.action == "pass":
+        if keep_session is not None:
+            await keep_session(outcome.result.all_messages(), deps.handles)
+        try:
+            if announce is not None:
+                await announce()
+            sent = await deliver_reply(executor, deps, reply)
+        except MessageDropped:
+            await executor.status_react(executor.settings.interaction.review_emoji)
+            return await executor.finish("dropped", None, **verdicts)
+        return await executor.finish("ok", None, reply_qq_message_id=sent, **verdicts)
+    if v_out.action == "review" and executor.group_id is not None:
+        await _hold_for_review(executor, executor.group_id, mod_text, reply, v_out)
+        return await executor.finish("review", None, **verdicts)
+    await executor.signal(
+        executor.settings.interaction.review_emoji, f"回复没有通过输出审核（{v_out.verdict}），没有发出。"
+    )
+    return await executor.finish("rejected", None, **verdicts)
+
+
+async def notify_refusal(executor: RunExecutor, exc: Exception) -> bool:
     """Explain a provider content-filter refusal in chat when configured; returns whether a notice was sent."""
     told = refusal(exc)
-    if told is None or not settings.interaction.refusal_notice:
+    if told is None or not executor.settings.interaction.refusal_notice:
         return False
     text = "模型拒绝了这个请求" + (f"（{told.category}）" if told.category else "")
     if told.explanation:
         text += f"：{told.explanation[:500]}"
     try:
-        await send_reply_text(
-            qq,
-            group_id=group_id,
-            user_id=user_id,
-            trigger_message_id=trigger_message_id,
-            settings=settings,
-            text=text,
-        )
+        await _say(executor, text)
     except Exception:
         LOGGER.exception("refusal notice failed")
         return False
     return True
 
 
-async def deliver_reply(
-    qq: QQ,
-    *,
-    group_id: int | None,
-    user_id: int,
-    trigger_message_id: int,
-    settings: Settings,
-    meta: Meta,
-    recorder: TranscriptRecorder,
-    deps: Deps | None,
-    reply: BotReply,
-) -> int | None:
-    """Send ``reply`` as plain text/images or a merged forward; returns the sent QQ message id."""
-    cfg = settings.interaction
-    ident = await identity(qq)
-    images = await reply_images(deps, reply) if deps is not None else {}
-    named = dict.fromkeys(k.strip() for s in reply.sections for k in s.images)
-    if deps is not None and (lost := [k for k in named if k not in images]):
-        what = f"回复引用的 {'、'.join(lost)} 没有发出：取不到，或没过图片审核（原因在日志里）"
-        recorder.remarks.append((time.time(), what))
-    if reply.mode == "plain":
-        text = strip_markdown(reply.full_text())
-        pictures = [images[k][0] for s in reply.sections for k in s.images if k in images]
-        pictures += [p for p, _ in (deps.images if deps is not None else ())]
-        if not text and not pictures:
-            LOGGER.warning("plain answer has nothing left to send")
-            return None
-        quote = should_quote(group_id, trigger_message_id, cfg.quote_reply)
-        return await send_plain(
-            qq,
-            group_id=group_id,
-            user_id=user_id,
-            reply_to=trigger_message_id if quote else None,
-            text=text,
-            images=pictures,
-            self_id=ident.self_id,
-            nickname=ident.nickname,
-        )
-    meta_text = meta.render(list(cfg.metadata_fields)) if cfg.metadata_node else None
-    return await send_forward(
-        qq,
-        group_id=group_id,
-        user_id=user_id,
-        reply=reply,
-        meta_text=meta_text,
-        cfg=cfg,
-        self_id=ident.self_id,
-        nickname=ident.nickname,
-        images=images,
-        attached=deps.images if deps is not None else (),
+async def _say(executor: RunExecutor, text: str) -> None:
+    await executor.ports.say(
+        executor.qq,
+        group_id=executor.group_id,
+        user_id=executor.user_id,
+        trigger_message_id=executor.trigger_message_id,
+        settings=executor.settings,
+        text=text,
     )
 
 
-async def conclude_reply(
-    executor: RunExecutor,
-    *,
-    mod_text: str,
-    outcome: RunOutcome[BotReply],
-    deps: Deps,
-    deliver: Callable[[BotReply], Awaitable[None]],
-    get_reply_id: Callable[[], int | None],
-    keep_session: Callable[[list[ModelMessage], Handles], Awaitable[None]] | None = None,
-) -> str:
-    """Handle post-agent moderation, silence/done, delivery, review creation, and final row recording."""
-    if outcome.kind == "stopped":
-        return "cancelled"
-    if outcome.kind == "blocked_input":
-        return "blocked_input"
-    assert outcome.result is not None
-    reply = outcome.result.output
-    v_in = outcome.input_verdict
-    settings = executor.settings
-
+async def _say_nothing(executor: RunExecutor, deps: Deps, reply: BotReply) -> str:
+    """The model did what was asked (``done``) or chose not to answer: a reaction, no message."""
+    cfg = executor.settings.interaction
     if reply.mode == "done" and deps.actions:
-        await executor.signal(settings.interaction.action_emoji, "；".join(deps.actions))
-        await executor.finish("done", None, reply=reply.model_dump())
-        return "done"
-    if reply.mode not in ("forward", "plain"):
-        reason = (reply.silent_reason or "").strip()[:200]
-        LOGGER.info("{} stays silent: {}", executor.handler, reason or "(no reason)")
-        trace.get_current_span().set_attribute("ygg.silent_reason", reason)
-        await executor.signal(settings.interaction.silent_emoji, f"（不回应：{reason or '没有要回的内容'}）")
-        await executor.finish("silent", None, reply=reply.model_dump())
-        return "silent"
+        await executor.signal(cfg.action_emoji, "；".join(deps.actions))
+        return await executor.finish("done", None, reply=reply.model_dump())
+    reason = (reply.silent_reason or "").strip()[:200]
+    LOGGER.info("{} stays silent: {}", executor.handler, reason or "(no reason)")
+    trace.get_current_span().set_attribute("ygg.silent_reason", reason)
+    await executor.signal(cfg.silent_emoji, f"（不回应：{reason or '没有要回的内容'}）")
+    return await executor.finish("silent", None, reply=reply.model_dump())
 
+
+async def _check_output(executor: RunExecutor, mod_text: str, reply: BotReply, v_in: Verdict) -> Verdict:
+    """Output moderation; the answer's metadata names both verdicts."""
     v_out = await executor.ports.moderate("output", mod_text, reply.full_text(), group_id=executor.group_id)
     await executor.save_verdict(v_out)
     checked = [f"输入 {v_in.verdict}"] if v_in.verdict != "Skipped" else []
     if v_out.verdict != "Skipped":
         checked.append(f"输出 {v_out.verdict}({v_out.score:.2f})")
     executor.meta.moderation = " · ".join(checked)
-    verdicts = {"input_verdict": v_in.as_dict(), "output_verdict": v_out.as_dict(), "reply": reply.model_dump()}
-    if executor.watch.stopped:
-        return await executor.stopped(**verdicts)
+    return v_out
 
-    if v_out.action == "pass":
-        if keep_session is not None:
-            await keep_session(outcome.result.all_messages(), deps.handles)
-        try:
-            await deliver(reply)
-        except MessageDropped:
-            await executor.status_react(settings.interaction.review_emoji)
-            await executor.finish("dropped", None, **verdicts)
-            return "dropped"
-        await executor.finish("ok", None, reply_qq_message_id=get_reply_id(), **verdicts)
-        return "ok"
 
-    if v_out.action == "review" and executor.group_id is not None:
-        await create_review(
-            executor.qq,
-            invocation_id=executor.invocation_id,
-            group_id=executor.group_id,
-            user_id=executor.user_id,
-            trigger_qq_message_id=executor.trigger_message_id,
-            request_text=mod_text,
-            reply=reply,
-            verdict=v_out,
-            expire_minutes=settings.moderation.review_expire_minutes,
+async def _hold_for_review(
+    executor: RunExecutor, group_id: int, mod_text: str, reply: BotReply, verdict: Verdict
+) -> None:
+    cfg = executor.settings
+    await create_review(
+        executor.qq,
+        invocation_id=executor.invocation_id,
+        group_id=group_id,
+        user_id=executor.user_id,
+        trigger_qq_message_id=executor.trigger_message_id,
+        request_text=mod_text,
+        reply=reply,
+        verdict=verdict,
+        expire_minutes=cfg.moderation.review_expire_minutes,
+    )
+    if cfg.moderation.notify_group_on_review:
+        with contextlib.suppress(Exception):
+            if notice := await ack_mod.review_notice(mod_text, cfg, executor.notes):
+                await _say(executor, notice)
+    await executor.status_react(cfg.interaction.review_emoji)
+
+
+async def deliver_reply(executor: RunExecutor, deps: Deps, reply: BotReply) -> int | None:
+    """Send ``reply`` as plain text/images or a merged forward; returns the sent QQ message id."""
+    cfg = executor.settings.interaction
+    qq, group_id, user_id = executor.qq, executor.group_id, executor.user_id
+    executor.meta.total_s = executor.elapsed()
+    ident = await identity(qq)
+    images = await reply_images(deps, reply)
+    named = dict.fromkeys(k.strip() for s in reply.sections for k in s.images)
+    if lost := [k for k in named if k not in images]:
+        what = f"回复引用的 {'、'.join(lost)} 没有发出：取不到，或没过图片审核（原因在日志里）"
+        executor.recorder.remarks.append((time.time(), what))
+    if reply.mode == "plain":
+        text = strip_markdown(reply.full_text())
+        pictures = [images[k][0] for s in reply.sections for k in s.images if k in images]
+        pictures += [p for p, _ in deps.images]
+        if not text and not pictures:
+            LOGGER.warning("plain answer has nothing left to send")
+            return None
+        quote = should_quote(group_id, executor.trigger_message_id, cfg.quote_reply)
+        return await send_plain(
+            qq,
+            group_id=group_id,
+            user_id=user_id,
+            reply_to=executor.trigger_message_id if quote else None,
+            text=text,
+            images=pictures,
+            self_id=ident.self_id,
+            nickname=ident.nickname,
         )
-        if settings.moderation.notify_group_on_review:
-            with contextlib.suppress(Exception):
-                notice = await ack_mod.review_notice(mod_text, settings, executor.notes)
-                if notice:
-                    await send_reply_text(
-                        executor.qq,
-                        group_id=executor.group_id,
-                        user_id=executor.user_id,
-                        trigger_message_id=executor.trigger_message_id,
-                        settings=settings,
-                        text=notice,
-                    )
-        await executor.status_react(settings.interaction.review_emoji)
-        await executor.finish("review", None, **verdicts)
-        return "review"
-
-    await executor.signal(settings.interaction.review_emoji, f"回复没有通过输出审核（{v_out.verdict}），没有发出。")
-    await executor.finish("rejected", None, **verdicts)
-    return "rejected"
+    return await send_forward(
+        qq,
+        group_id=group_id,
+        user_id=user_id,
+        reply=reply,
+        meta_text=executor.meta.render(list(cfg.metadata_fields)) if cfg.metadata_node else None,
+        cfg=cfg,
+        self_id=ident.self_id,
+        nickname=ident.nickname,
+        images=images,
+        attached=deps.images,
+    )

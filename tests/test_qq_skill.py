@@ -5,14 +5,14 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 from pydantic_ai import Agent
-from pydantic_ai.messages import ModelMessage, ModelMessagesTypeAdapter, ModelResponse, ToolCallPart, ToolReturnPart
-from pydantic_ai.models.function import AgentInfo, FunctionModel
-from pydantic_ai.tools import ToolDefinition
+from pydantic_ai.messages import ModelMessagesTypeAdapter, ToolCallPart
+from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.workspaces import FileEntry
 
 from tests.support.agent import run_ctx
 from tests.support.groups import fresh_group
 from tests.support.qq import FakeQQ
+from tests.support.run import Script
 from yggdrasil.agent.deps import Deps, Handles
 from yggdrasil.agent.skills import qq as qq_skill
 from yggdrasil.agent.skills import skill_names, skills_for
@@ -20,40 +20,16 @@ from yggdrasil.agent.skills.qq import upload_file
 from yggdrasil.sandbox import Session
 from yggdrasil.schema import BotReply
 from yggdrasil.settings import Settings, ToolSettings
-from yggdrasil.triggers.index import Resolved
 
 GROUP, SELF, ALICE = fresh_group(), 10000, 20001
 QQ_TOOLS = {"member_info", "group_info", "get_avatar", "group_files", "upload_file", "nudge", "bot_status"}
 SKILLED = Settings.model_validate({"tools": {"skills": ["qq"]}})
-LOAD = [ToolCallPart("load_capability", {"id": "qq"})]
-DONE = [ToolCallPart("final_result", {"mode": "done"})]
-CHAT = Resolved("chat", 2, "", (), "quoted_or_self", 0, False)
+LOAD = ToolCallPart("load_capability", {"id": "qq"})
+DONE = ToolCallPart("final_result", {"mode": "done"})
 
 
 def _call(name: str, **args: Any) -> ToolCallPart:
     return ToolCallPart(name, args)
-
-
-class Script:
-    """A model answering each request with the next of ``turns``; keeps what each request sent and offered."""
-
-    def __init__(self, *turns: list[ToolCallPart]) -> None:
-        self.turns = list(turns)
-        self.tools: list[dict[str, ToolDefinition]] = []
-        self.instructions: list[str] = []
-        self.seen: list[list[ModelMessage]] = []
-
-    def __call__(self, messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-        self.tools.append({t.name: t for t in info.function_tools})
-        self.instructions.append(info.instructions or "")
-        self.seen.append(messages)
-        return ModelResponse(parts=self.turns.pop(0))
-
-    def returned(self, request: int, tool: str) -> list[Any]:
-        """What ``tool`` returned in the turn that request ``request`` (0-based) sent."""
-        return [
-            p.content for p in self.seen[request][-1].parts if isinstance(p, ToolReturnPart) and p.tool_name == tool
-        ]
 
 
 def _agent(script: Script, skills: list[str]) -> Agent[Deps, BotReply]:

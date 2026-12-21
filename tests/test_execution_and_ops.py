@@ -2,21 +2,21 @@
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Callable
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
-from pydantic_ai import RunContext
+from pydantic_ai import RunContext, Tool
 from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart, ToolReturnPart
-from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
+from pydantic_ai.models.function import AgentInfo
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage, UsageLimits
 from sqlalchemy import delete
 
 from tests.support.groups import fresh_group
-from tests.support.models import streaming_model
 from tests.support.qq import FakeQQ, incoming
+from tests.support.run import HeldModel, Script, quiet_ports, resolved_model
 from yggdrasil import runtime
 from yggdrasil.agent.budget import SPENT
 from yggdrasil.agent.deps import Deps, Handles, OpsState, QuotedMessage
@@ -24,10 +24,9 @@ from yggdrasil.db.models import Invocation
 from yggdrasil.db.session import get_session
 from yggdrasil.execution import recalls
 from yggdrasil.execution.record import Meta, fail_stale_running
-from yggdrasil.execution.runner import RunExecutor, RunPorts
+from yggdrasil.execution.runner import RunExecutor
 from yggdrasil.kv import redis_client
 from yggdrasil.llm.registry import ResolvedModel
-from yggdrasil.moderation.guard import Verdict
 from yggdrasil.ops import agent as ops_agent
 from yggdrasil.ops import panel
 from yggdrasil.ops import tools as ops_tools_mod
@@ -57,18 +56,7 @@ async def test_run_executor_finishes_db_row_even_when_redis_token_billing_fails_
     async def noop(*_a: object, **_k: object) -> None:
         return None
 
-    async def skip_mod(stage: str, *_a: object, **_k: object) -> Verdict:
-        return Verdict(stage, "Skipped", 0.0)
-
-    ports = RunPorts(
-        moderate=skip_mod,
-        react=noop,
-        start_row=start_row,
-        finish_row=finish_row,
-        save_transcript=noop,
-        keep_images=noop,
-        add_tokens=add_tokens,
-    )
+    ports = quiet_ports(start_row=start_row, finish_row=finish_row, add_tokens=add_tokens)
     qq = FakeQQ(self_id=BOT)
     ex = RunExecutor(qq, "chat", Settings(), fresh_group(), user_id=OWNER, trigger_message_id=10, ports=ports)
     ex.meta.tokens_in = 120
@@ -131,48 +119,23 @@ async def test_fail_stale_running_marks_only_old_running_rows_m3() -> None:
 
 
 async def test_ops_recalling_trigger_stops_run_and_records_cancelled(
-    snapshot: Callable[..., runtime.Snapshot], monkeypatch: pytest.MonkeyPatch
+    snapshot: Callable[..., runtime.Snapshot],
 ) -> None:
     group = fresh_group()
     snapshot(groups={group: runtime.GroupInfo(group, "g", True, {})}, superusers=frozenset({OWNER}))
-    streaming, release = asyncio.Event(), asyncio.Event()
+    held = HeldModel({"mode": "done"})
     finished: list[tuple[str, str | None]] = []
-
-    async def stream(_messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[DeltaToolCalls]:
-        streaming.set()
-        await release.wait()
-        yield {0: DeltaToolCall(name=info.output_tools[0].name, json_args='{"mode":"done"}')}
-
-    def never(_m: list[ModelMessage], _i: AgentInfo) -> ModelResponse:
-        raise AssertionError("streamed")
-
-    def fake_model(task: str, **_: object) -> ResolvedModel:
-        return ResolvedModel(task, FunctionModel(never, stream_function=stream), {}, UsageLimits(), "test")
-
-    async def start_row(**_k: object) -> UUID:
-        return uuid4()
 
     async def finish_row(_id: UUID, status: str, error: str | None, _meta: Meta, *_a: object, **_k: object) -> None:
         finished.append((status, error))
 
-    async def noop(*_a: object, **_k: object) -> None:
-        return None
-
-    ports = RunPorts(
-        react=noop,
-        start_row=start_row,
-        progress_row=noop,
-        finish_row=finish_row,
-        save_transcript=noop,
-        keep_images=noop,
-    )
-    monkeypatch.setattr(ops_agent, "chat_model", fake_model)
-    qq = FakeQQ({"login": Login(BOT, "Yggdrasil"), "react": None}, self_id=BOT)
+    qq = FakeQQ({"login": Login(BOT, "Yggdrasil")}, self_id=BOT)
     msg = incoming("ops 查一下", group_id=group, user_id=OWNER, self_id=BOT, message_id=99, to_me=True)
 
+    ports = quiet_ports(held.model, finish_row=finish_row)
     task = asyncio.create_task(ops_agent.run_ops(qq, msg, "查一下", ports=ports))
     async with asyncio.timeout(5):
-        await streaming.wait()
+        await held.streaming.wait()
         assert recalls.recall(group, 99)
         outcome = await task
     assert outcome == "cancelled"
@@ -184,41 +147,17 @@ async def test_ops_soft_tool_budget_and_partial_action_error_reporting_m8(
 ) -> None:
     """M8: ops uses soft ``ToolBudget`` instead of crashing on ``tool_calls_limit``, and reports partial actions."""
     snapshot(superusers=frozenset({OWNER}))
-    tool_returns: list[str] = []
+    look = ToolCallPart("api_reference", {"area": "settings"})
+    script = Script(look, look, ToolCallPart("final_result", {"mode": "reply", "text": "查完了"}))
 
-    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-        returns = [p.content for m in messages for p in m.parts if isinstance(p, ToolReturnPart)]
-        tool_returns[:] = [str(r) for r in returns]
-        if len(returns) < 2:
-            return ModelResponse(parts=[ToolCallPart("api_reference", {"area": "settings"})])
-        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"mode": "reply", "text": "查完了"})])
+    def model(task: str, **_: object) -> ResolvedModel:
+        return resolved_model(script, task=task, limits=UsageLimits(request_limit=5, tool_calls_limit=1))
 
-    def fake_model(task: str, **_: object) -> ResolvedModel:
-        return ResolvedModel(
-            task, streaming_model(respond), {}, UsageLimits(request_limit=5, tool_calls_limit=1), "test"
-        )
-
-    async def start_row(**_k: object) -> UUID:
-        return uuid4()
-
-    async def noop(*_a: object, **_k: object) -> None:
-        return None
-
-    ports = RunPorts(
-        react=noop,
-        start_row=start_row,
-        progress_row=noop,
-        finish_row=noop,
-        save_transcript=noop,
-        keep_images=noop,
-    )
-    monkeypatch.setattr(ops_agent, "chat_model", fake_model)
     qq = FakeQQ({"login": Login(BOT, "Yggdrasil")}, self_id=BOT)
     msg = incoming("查设置", group_id=None, user_id=OWNER, self_id=BOT, message_id=101)
-    outcome = await ops_agent.run_ops(qq, msg, "查设置", ports=ports)
+    outcome = await ops_agent.run_ops(qq, msg, "查设置", ports=quiet_ports(model=model))
     assert outcome == "reply"
-    assert len(tool_returns) == 2
-    assert tool_returns[1] == SPENT
+    assert script.returned(2) == [SPENT]
 
     # Partial actions before an exception are surfaced in the error reply.
     def explode(messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
@@ -230,16 +169,9 @@ async def test_ops_soft_tool_budget_and_partial_action_error_reporting_m8(
         ctx.deps.actions.append("改了设置")
         return "ok"
 
-    from pydantic_ai import Tool
-
-    monkeypatch.setattr(
-        ops_agent,
-        "chat_model",
-        lambda task, **_: ResolvedModel(task, streaming_model(explode), {}, UsageLimits(request_limit=5), "test"),
-    )
     monkeypatch.setattr(ops_agent, "ops_tools", lambda _deps: [Tool(dummy_write, name="dummy_write")])
     qq2 = FakeQQ({"login": Login(BOT, "Yggdrasil")}, self_id=BOT)
-    outcome2 = await ops_agent.run_ops(qq2, msg, "改设置", ports=ports)
+    outcome2 = await ops_agent.run_ops(qq2, msg, "改设置", ports=quiet_ports(explode))
     assert outcome2 == "failed"
     sent = [
         "".join(str(s["data"].get("text", "")) for s in c["segments"] if s["type"] == "text")

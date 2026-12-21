@@ -16,18 +16,17 @@ from pydantic_ai.messages import (
     UserPromptPart,
 )
 from pydantic_ai.models.function import AgentInfo, FunctionModel
-from pydantic_ai.usage import UsageLimits
 from sqlalchemy import delete, update
 
 from tests.support.groups import fresh_group
-from tests.support.models import prompt_of, streaming_model
+from tests.support.models import prompt_of
 from tests.support.qq import FakeQQ, incoming
+from tests.support.run import CHAT, quiet_ports, resolved_model
 from yggdrasil.agent.deps import Handles
 from yggdrasil.agent.skills import qq as qq_skill
 from yggdrasil.db.models import Invocation, InvocationSession
 from yggdrasil.db.session import get_session
 from yggdrasil.llm.registry import Pinned, ResolvedModel
-from yggdrasil.moderation.guard import Verdict
 from yggdrasil.pipeline import invoke
 from yggdrasil.pipeline import session as sessions
 from yggdrasil.qq.model import Login, Message, Sender, Sent
@@ -38,7 +37,6 @@ from yggdrasil.transcript import store as transcripts
 from yggdrasil.transcript.capture import TranscriptRecorder, entries
 from yggdrasil.transcript.notes import TraceNotes
 from yggdrasil.transcript.schema import QQContextDisplay, QQMessage
-from yggdrasil.triggers.index import Resolved
 
 PNG = b"\x89PNG\r\n\x1a\n-fake-image"
 PAGE = "正文" * 5000
@@ -176,20 +174,12 @@ async def test_a_reply_to_a_tldr_answer_goes_on_as_chat(monkeypatch: pytest.Monk
         requests.append((messages, info))
         return ModelResponse(parts=[_answer("答复")])
 
-    def chat_model(task: str, *, pinned: Pinned | None = None) -> ResolvedModel:
+    def model(task: str, *, pinned: Pinned | None = None) -> ResolvedModel:
         asked.append((task, pinned))
-        return ResolvedModel(task, streaming_model(respond), {}, UsageLimits(), "test")
+        return resolved_model(respond, task=task)
 
-    async def moderate(stage: str, *_a: Any, **_k: Any) -> Verdict:
-        return Verdict(stage, "Skipped", 0.0)
-
-    async def react(*_a: Any, **_k: Any) -> None:
-        return None
-
-    monkeypatch.setattr(invoke, "chat_model", chat_model)
     monkeypatch.setattr(invoke, "pins", lambda _task: True)
-    monkeypatch.setattr(invoke, "moderate", moderate)
-    monkeypatch.setattr(invoke, "react", react)
+    ports = quiet_ports(rows=True, model=model)
 
     async def reply_to(replied: int, sent: int, words: str) -> str:
         """Alice replies ``words`` to the bot's message ``replied``; the answer goes out as message ``sent``."""
@@ -198,8 +188,7 @@ async def test_a_reply_to_a_tldr_answer_goes_on_as_chat(monkeypatch: pytest.Monk
         m = incoming(
             words, group_id=group_id, user_id=alice, self_id=bot, message_id=sent + 1, to_me=True, reply=quoted
         )
-        resolved = Resolved("chat", 2, "", (), "quoted_or_self", 0, False)
-        return await invoke.Invocator(qq, m, resolved, "chat", words, settings, group_id).run()
+        return await invoke.Invocator(qq, m, CHAT, "chat", words, settings, group_id, ports=ports).run()
 
     tldr = Invocation(group_id=group_id, user_id=alice, handler="tldr", reply_qq_message_id=summary, status="ok")
     async with get_session() as s:

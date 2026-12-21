@@ -202,10 +202,10 @@ def main() -> None:
         from yggdrasil import runtime
         from yggdrasil.agent.bridge import register_bridge
         from yggdrasil.db.session import init_engine
+        from yggdrasil.execution import tokens
         from yggdrasil.execution.record import fail_stale_running
         from yggdrasil.ingest.writer import WRITER
         from yggdrasil.moderation.review import expire_loop
-        from yggdrasil.pipeline import ratelimit
         from yggdrasil.pipeline.report import run_report
         from yggdrasil.readiness import wait_for_dependencies
         from yggdrasil.relay.server import start_relay
@@ -223,7 +223,7 @@ def main() -> None:
         snap = await runtime.load()
         WRITER.register_hook(sticker_collect.ingest_hook)
         register_bridge()
-        runner().configure(report=run_report, bill=ratelimit.add_tokens)
+        runner().configure(report=run_report, bill=tokens.add)
         Agent.instrument_all(
             InstrumentationSettings(
                 include_content=snap.settings().privacy.capture_llm_content, include_binary_content=False

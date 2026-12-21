@@ -4,19 +4,17 @@ that changes something waits until he confirms it in a later request."""
 import json
 import uuid
 from collections.abc import AsyncIterator, Callable
-from typing import Any
 
 import pytest
 from pydantic_ai import RunContext
-from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart, ToolReturnPart
-from pydantic_ai.models.function import AgentInfo
+from pydantic_ai.messages import ToolCallPart
 from pydantic_ai.models.test import TestModel
-from pydantic_ai.usage import RunUsage, UsageLimits
+from pydantic_ai.usage import RunUsage
 from sqlalchemy import delete, select
 
 from tests.support.groups import fresh_group
-from tests.support.models import prompt_of, streaming_model
 from tests.support.qq import FakeQQ, incoming
+from tests.support.run import CHAT, Script, answer, quiet_ports
 from yggdrasil import runtime
 from yggdrasil.agent.deps import Deps, Handles, OpsState
 from yggdrasil.agent.skills import SKILLS, skill_names
@@ -24,8 +22,6 @@ from yggdrasil.agent.tools import ALL_TOOLS, action_tools
 from yggdrasil.agent.tools import sandbox as sandbox_tools
 from yggdrasil.db.models import Ban, CommandTrigger, ConfigAudit, Invocation
 from yggdrasil.db.session import get_session
-from yggdrasil.llm.registry import ResolvedModel
-from yggdrasil.moderation.guard import Verdict
 from yggdrasil.ops import panel
 from yggdrasil.ops import skill as ops_skill
 from yggdrasil.ops.tools import (
@@ -42,10 +38,8 @@ from yggdrasil.pipeline import invoke
 from yggdrasil.qq import segments as seg
 from yggdrasil.qq.model import Login, Message, Sender
 from yggdrasil.settings import Settings
-from yggdrasil.triggers.index import Resolved
 
 GROUP, OWNER, MEMBER, BOT = fresh_group(), 39101, 39102, 10002
-CHAT = Resolved("chat", 2, "", (), "quoted_or_self", 0, False)
 
 
 @pytest.fixture(autouse=True)
@@ -149,70 +143,39 @@ async def test_nobody_else_can_run_them() -> None:
     assert await panel.held(MEMBER) is None
 
 
-class Script:
-    """A model that plays ``turns`` in order and keeps what each request was offered, told and given back."""
-
-    def __init__(self, *turns: ToolCallPart) -> None:
-        self.turns = list(turns)
-        self.offered: list[set[str]] = []
-        self.instructions: list[str] = []
-        self.prompts: list[str] = []
-        self.returned: list[Any] = []
-
-    def __call__(self, messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-        self.offered.append({tool.name for tool in info.function_tools})
-        self.instructions.append(info.instructions or "")
-        self.prompts.append(prompt_of(messages))
-        self.returned += [str(p.content) for p in messages[-1].parts if isinstance(p, ToolReturnPart)]
-        return ModelResponse(parts=[self.turns.pop(0)])
-
-
 LOAD = ToolCallPart("load_capability", {"id": "ops"})
-ANSWER = ToolCallPart("final_result", {"mode": "plain", "sections": [{"content": "好"}]})
+ANSWER = answer("plain", "好")
 
 
 @pytest.mark.db
 @pytest.mark.usefixtures("clean", "recorded")
-async def test_a_superuser_asks_in_chat_and_confirms_in_a_later_request(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_superuser_asks_in_chat_and_confirms_in_a_later_request() -> None:
     settings = Settings.model_validate({"moderation": {"enabled": False}})
-
-    async def moderate(stage: str, *_a: Any, **_k: Any) -> Verdict:
-        return Verdict(stage, "Skipped", 0.0)
-
-    async def react(*_a: Any, **_k: Any) -> None:
-        return None
-
-    monkeypatch.setattr(invoke, "moderate", moderate)
-    monkeypatch.setattr(invoke, "react", react)
 
     async def ask(script: Script, words: str, user_id: int, sent: int, reply_to: int | None = None) -> str:
         """``user_id`` says ``words`` to the bot (in reply to its message ``reply_to``); it answers as ``sent``."""
-
-        def chat_model(task: str, **_: Any) -> ResolvedModel:
-            return ResolvedModel(task, streaming_model(script), {}, UsageLimits(), "test")
-
-        monkeypatch.setattr(invoke, "chat_model", chat_model)
         qq = FakeQQ({"login": Login(BOT, "Yggdrasil"), "send": sent}, self_id=BOT)
         quoted = reply_to and Message(reply_to, GROUP, Sender(BOT, "Yggdrasil"), 1760000000, [seg.text("好")])
         m = incoming(words, group_id=GROUP, user_id=user_id, self_id=BOT, to_me=True, reply=quoted or None)
         role = "superuser" if user_id == OWNER else "member"
-        return await invoke.Invocator(qq, m, CHAT, "chat", words, settings, GROUP, role).run()
+        ports = quiet_ports(script, rows=True)
+        return await invoke.Invocator(qq, m, CHAT, "chat", words, settings, GROUP, role, ports=ports).run()
 
     asking = Script(LOAD, ToolCallPart("ban_user", {"user_id": MEMBER, "minutes": 4}), ANSWER)
     assert await ask(asking, f"把 {MEMBER} 封禁 4 分钟", OWNER, sent=7001) == "ok"
 
     assert ops_skill.DESCRIPTION in asking.instructions[0]  # the catalog line: when to load it, and when not
-    assert "ban_user" not in asking.offered[0]  # nothing of it until the model loads it
-    assert "ban_user" in asking.offered[1]
-    assert "非常明确" in asking.returned[0]  # what loading it tells the model
-    assert asking.returned[1].startswith("[待确认] ban_user")
+    assert "ban_user" not in asking.tools[0]  # nothing of it until the model loads it
+    assert "ban_user" in asking.tools[1]
+    assert "非常明确" in str(asking.returned(1))  # what loading it tells the model
+    assert asking.returned(2)[0].startswith("[待确认] ban_user")
     assert await _banned() == []
 
     # Someone else's 确认 is nothing: his reply to that answer is a conversation of his own, without the tools.
     other = Script(ANSWER)
     assert await ask(other, "确认", MEMBER, sent=7002, reply_to=7001) == "ok"
     assert ops_skill.DESCRIPTION not in other.instructions[0]
-    assert not other.offered[0] & {"ban_user", "confirm_pending"}
+    assert not other.tools[0].keys() & {"ban_user", "confirm_pending"}
     assert "待确认的操作" not in other.prompts[0]
 
     # The superuser replies to the answer: the same conversation, the skill still loaded.
