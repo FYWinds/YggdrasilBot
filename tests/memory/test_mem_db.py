@@ -1,9 +1,9 @@
-"""Memory pipelines and search against the local ParadeDB (rows are removed afterwards)."""
+"""Memory pipelines and search against the local ParadeDB."""
 
 import json
 import re
-from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime, timedelta
+from itertools import count
 
 import pytest
 from pydantic_ai.exceptions import IncompleteToolCall
@@ -11,7 +11,7 @@ from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from sqlalchemy import select, update
 
-from tests.support.db import insert_message, purge_groups
+from tests.support.db import insert_message
 from tests.support.groups import fresh_group
 from tests.support.models import prompt_of, streaming_model
 from yggdrasil.db.models import Message, PipelineState, Topic, TopicMessage, UserProfile
@@ -25,39 +25,30 @@ pytestmark = pytest.mark.db
 
 SEARCH_GROUP, OTHER_GROUP, TOPIC_GROUP = fresh_group(), fresh_group(), fresh_group()
 PROFILE_GROUP, GLOSSARY_GROUP = fresh_group(), fresh_group()
-GROUPS = (SEARCH_GROUP, OTHER_GROUP, TOPIC_GROUP, PROFILE_GROUP, GLOSSARY_GROUP)
 
-type Insert = Callable[..., Awaitable[int]]
-
-
-@pytest.fixture
-async def insert() -> AsyncIterator[Insert]:
-    await purge_groups(*GROUPS)
-    qq = iter(range(5000, 6000))
-
-    async def _insert(group_id: int, user_id: int, text: str, *, ago: timedelta, recalled: bool = False) -> int:
-        return await insert_message(
-            group_id,
-            text,
-            user_id=user_id,
-            sender_name=f"用户{user_id}",
-            sent_at=datetime.now(UTC) - ago,
-            qq_message_id=next(qq),
-            segments=[],
-            recalled=recalled,
-        )
-
-    yield _insert
-    await purge_groups(*GROUPS)
+_qq = count(5000)
 
 
-async def test_search_history_bm25_scoping(insert: Insert) -> None:
+async def _insert(group_id: int, user_id: int, text: str, *, ago: timedelta, recalled: bool = False) -> int:
+    return await insert_message(
+        group_id,
+        text,
+        user_id=user_id,
+        sender_name=f"用户{user_id}",
+        sent_at=datetime.now(UTC) - ago,
+        qq_message_id=next(_qq),
+        segments=[],
+        recalled=recalled,
+    )
+
+
+async def test_search_history_bm25_scoping() -> None:
     m = timedelta(minutes=1)
-    hike = await insert(SEARCH_GROUP, 1, "周末一起去爬泰山吧", ago=30 * m)
-    sunrise = await insert(SEARCH_GROUP, 2, "泰山的日出真的很好看", ago=20 * m)
-    await insert(SEARCH_GROUP, 2, "泰山门票多少钱", ago=10 * m, recalled=True)
-    await insert(SEARCH_GROUP, 3, "今天中午吃什么", ago=5 * m)
-    await insert(OTHER_GROUP, 1, "泰山泰山泰山", ago=5 * m)
+    hike = await _insert(SEARCH_GROUP, 1, "周末一起去爬泰山吧", ago=30 * m)
+    sunrise = await _insert(SEARCH_GROUP, 2, "泰山的日出真的很好看", ago=20 * m)
+    await _insert(SEARCH_GROUP, 2, "泰山门票多少钱", ago=10 * m, recalled=True)
+    await _insert(SEARCH_GROUP, 3, "今天中午吃什么", ago=5 * m)
+    await _insert(OTHER_GROUP, 1, "泰山泰山泰山", ago=5 * m)
 
     hits = await search.search_history(SEARCH_GROUP, "泰山")
     assert {h.msg_id for h in hits} == {hike, sunrise}
@@ -79,7 +70,7 @@ async def test_search_history_bm25_scoping(insert: Insert) -> None:
     assert found.id == sunrise
 
 
-async def test_search_history_for_a_person_covers_what_mentions_and_replies_to_them(insert: Insert) -> None:
+async def test_search_history_for_a_person_covers_what_mentions_and_replies_to_them() -> None:
     m, now = timedelta(minutes=1), datetime.now(UTC)
 
     async def say(user_id: int, text: str, ago: timedelta, qq: int, *, at: int = 0, reply: int | None = None) -> int:
@@ -135,7 +126,7 @@ def _segmenting_model(bogus_topic: int) -> FunctionModel:
     return streaming_model(respond)
 
 
-async def test_consolidation_validates_ops_closes_and_archives(insert: Insert, group_settings) -> None:
+async def test_consolidation_validates_ops_closes_and_archives(group_settings) -> None:
     memory = {"topic_min_new_messages": 3, "topic_close_after_minutes": 60}
     # The topic below ends up with 3 messages from 2 people: exactly at the message threshold, so it stays visible.
     group_settings(
@@ -143,10 +134,10 @@ async def test_consolidation_validates_ops_closes_and_archives(insert: Insert, g
     )
     h = timedelta(hours=1)
     ids = [
-        await insert(TOPIC_GROUP, 1, "周末去爬山吗", ago=3 * h),
-        await insert(TOPIC_GROUP, 2, "好啊去哪座山", ago=3 * h - timedelta(minutes=1)),
-        await insert(TOPIC_GROUP, 1, "香山吧", ago=3 * h - timedelta(minutes=2)),
-        await insert(TOPIC_GROUP, 3, "我不去了", ago=3 * h - timedelta(minutes=3)),
+        await _insert(TOPIC_GROUP, 1, "周末去爬山吗", ago=3 * h),
+        await _insert(TOPIC_GROUP, 2, "好啊去哪座山", ago=3 * h - timedelta(minutes=1)),
+        await _insert(TOPIC_GROUP, 1, "香山吧", ago=3 * h - timedelta(minutes=2)),
+        await _insert(TOPIC_GROUP, 3, "我不去了", ago=3 * h - timedelta(minutes=3)),
     ]
     with llm.override_models(memory_topic=_segmenting_model(bogus_topic=123_456_789)):
         stats = await consolidate_group(TOPIC_GROUP)
@@ -199,13 +190,12 @@ async def test_consolidation_validates_ops_closes_and_archives(insert: Insert, g
 
 
 async def test_consolidation_halves_windows_that_overflow_the_output(
-    insert: Insert, group_settings, monkeypatch: pytest.MonkeyPatch
+    group_settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     group_settings({TOPIC_GROUP: {"memory": {"topic_min_new_messages": 3, "topic_window_messages": 8}}})
     monkeypatch.setattr(topics, "MIN_WINDOW_MESSAGES", 2)
     m = timedelta(minutes=1)
-    ids = [await insert(TOPIC_GROUP, 1 + i % 2, f"第{i}条", ago=(10 - i) * m) for i in range(8)]
-    fits = 4
+    ids = [await _insert(TOPIC_GROUP, 1 + i % 2, f"第{i}条", ago=(10 - i) * m) for i in range(8)]
 
     def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         prompt = prompt_of(messages)
@@ -264,23 +254,23 @@ async def _topic(group_id: int, msg_ids: list[int], *, closed_ago: timedelta | N
         return topic.id
 
 
-async def test_profiles_consume_topics_in_close_order(insert: Insert, group_settings) -> None:
+async def test_profiles_consume_topics_in_close_order(group_settings) -> None:
     group_settings({PROFILE_GROUP: {"memory": {"profile_min_messages": 2}}})
     h, m = timedelta(hours=1), timedelta(minutes=1)
     # The climbing topic starts first (lower id) but is still open when the cat topic is consumed.
     climbing = await _topic(
         PROFILE_GROUP,
         [
-            await insert(PROFILE_GROUP, 1, "我在练攀岩", ago=5 * h),
-            await insert(PROFILE_GROUP, 1, "攀岩馆周末人多", ago=h),
+            await _insert(PROFILE_GROUP, 1, "我在练攀岩", ago=5 * h),
+            await _insert(PROFILE_GROUP, 1, "攀岩馆周末人多", ago=h),
         ],
         closed_ago=None,
     )
     await _topic(
         PROFILE_GROUP,
         [
-            await insert(PROFILE_GROUP, 1, "我养了一只猫", ago=4 * h),
-            await insert(PROFILE_GROUP, 1, "猫又打翻水杯", ago=3 * h),
+            await _insert(PROFILE_GROUP, 1, "我养了一只猫", ago=4 * h),
+            await _insert(PROFILE_GROUP, 1, "猫又打翻水杯", ago=3 * h),
         ],
         closed_ago=30 * m,
     )
@@ -314,13 +304,13 @@ async def _profiled(prompts: list[str]) -> int:
         return (await profiles.update_group(PROFILE_GROUP))["updated"]
 
 
-async def test_a_forgotten_profile_is_not_rebuilt_from_what_was_said_before(insert: Insert, group_settings) -> None:
+async def test_a_forgotten_profile_is_not_rebuilt_from_what_was_said_before(group_settings) -> None:
     # Until v0.10.33 forgetting deleted the row and its watermark with it: the next run read the whole history again.
     group_settings({PROFILE_GROUP: {"memory": {"profile_min_messages": 2}}})
     h, m = timedelta(hours=1), timedelta(minutes=1)
     cat = [
-        await insert(PROFILE_GROUP, 1, "我养了一只猫", ago=4 * h),
-        await insert(PROFILE_GROUP, 1, "猫又打翻水杯", ago=3 * h),
+        await _insert(PROFILE_GROUP, 1, "我养了一只猫", ago=4 * h),
+        await _insert(PROFILE_GROUP, 1, "猫又打翻水杯", ago=3 * h),
     ]
     await _topic(PROFILE_GROUP, cat, closed_ago=30 * m)
     prompts: list[str] = []
@@ -331,9 +321,9 @@ async def test_a_forgotten_profile_is_not_rebuilt_from_what_was_said_before(inse
 
     # A topic that was open when he asked closes later: it holds what he said before and after.
     mixed = [
-        await insert(PROFILE_GROUP, 1, "我在练攀岩", ago=2 * h),
-        await insert(PROFILE_GROUP, 1, "换了新工作", ago=40 * m),
-        await insert(PROFILE_GROUP, 1, "新公司在上海", ago=35 * m),
+        await _insert(PROFILE_GROUP, 1, "我在练攀岩", ago=2 * h),
+        await _insert(PROFILE_GROUP, 1, "换了新工作", ago=40 * m),
+        await _insert(PROFILE_GROUP, 1, "新公司在上海", ago=35 * m),
     ]
     await _topic(PROFILE_GROUP, mixed, closed_ago=10 * m)
     assert await _profiled(prompts) == 1
@@ -352,9 +342,7 @@ async def _asked_an_hour_ago() -> None:
         )
 
 
-async def test_an_opt_out_outlives_a_forgotten_profile_and_coming_back_starts_from_now(
-    insert: Insert, group_settings
-) -> None:
+async def test_an_opt_out_outlives_a_forgotten_profile_and_coming_back_starts_from_now(group_settings) -> None:
     group_settings({PROFILE_GROUP: {"memory": {"profile_min_messages": 2}}})
     h, m = timedelta(hours=1), timedelta(minutes=1)
     prompts: list[str] = []
@@ -365,16 +353,16 @@ async def test_an_opt_out_outlives_a_forgotten_profile_and_coming_back_starts_fr
     await privacy.forget_user(PROFILE_GROUP, 1)
     await _asked_an_hour_ago()
     later = [
-        await insert(PROFILE_GROUP, 1, "换了新工作", ago=40 * m),
-        await insert(PROFILE_GROUP, 1, "在上海", ago=35 * m),
+        await _insert(PROFILE_GROUP, 1, "换了新工作", ago=40 * m),
+        await _insert(PROFILE_GROUP, 1, "在上海", ago=35 * m),
     ]
     await _topic(PROFILE_GROUP, later, closed_ago=10 * m)
     assert await _profiled(prompts) == 0
 
     # Another member opts out and comes back: what she said in between stays out.
     between = [
-        await insert(PROFILE_GROUP, 2, "我养了一只猫", ago=4 * h),
-        await insert(PROFILE_GROUP, 2, "猫", ago=3 * h),
+        await _insert(PROFILE_GROUP, 2, "我养了一只猫", ago=4 * h),
+        await _insert(PROFILE_GROUP, 2, "猫", ago=3 * h),
     ]
     await _topic(PROFILE_GROUP, between, closed_ago=30 * m)
     await privacy.set_opt_out(PROFILE_GROUP, 2, True)
@@ -383,15 +371,14 @@ async def test_an_opt_out_outlives_a_forgotten_profile_and_coming_back_starts_fr
     assert prompts == []
 
 
-async def test_glossary_mining_catches_up_past_one_batch(
-    insert: Insert, group_settings, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_glossary_mining_catches_up_past_one_batch(group_settings, monkeypatch: pytest.MonkeyPatch) -> None:
     group_settings({GLOSSARY_GROUP: {}})
     monkeypatch.setattr(glossary, "MINE_BATCH", 4)
     monkeypatch.setattr(glossary, "MINE_MIN_MESSAGES", 2)
     # Two full batches, then a partial one that is still mined.
     ids = [
-        await insert(GLOSSARY_GROUP, 1 + i % 5, f"今晚开黑吗 第{i}局", ago=timedelta(minutes=20 - i)) for i in range(11)
+        await _insert(GLOSSARY_GROUP, 1 + i % 5, f"今晚开黑吗 第{i}局", ago=timedelta(minutes=20 - i))
+        for i in range(11)
     ]
     await glossary.mine_group(GLOSSARY_GROUP)
     async with get_session() as session:

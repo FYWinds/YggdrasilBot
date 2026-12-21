@@ -2,32 +2,27 @@
 and a marked one runs only once he has confirmed it in a later instruction."""
 
 import json
-import uuid
-from collections.abc import AsyncIterator, Callable
-from typing import cast
+from collections.abc import Callable
 
 import pytest
 from pydantic_ai import RunContext
 from pydantic_ai.messages import ToolCallPart
-from pydantic_ai.models.test import TestModel
-from pydantic_ai.usage import RunUsage
-from sqlalchemy import delete, select
+from sqlalchemy import select
 
+from tests.support.agent import run_ctx
 from tests.support.groups import fresh_group
 from tests.support.qq import FakeQQ, incoming
 from tests.support.run import Script, quiet_ports
 from yggdrasil import runtime
-from yggdrasil.agent.deps import Deps, Handles, OpsState
-from yggdrasil.db.models import ConfigAudit, Invocation, Provider, UserAlias
+from yggdrasil.agent.deps import Deps, OpsState
+from yggdrasil.db.models import ConfigAudit, Provider, UserAlias
 from yggdrasil.db.session import get_session
 from yggdrasil.ingest.writer import IncomingMessage
 from yggdrasil.ops import agent as ops_agent
 from yggdrasil.ops import panel
 from yggdrasil.ops.tools import api_call, api_reference, confirm_pending, ops_tools
 from yggdrasil.qq import segments as seg
-from yggdrasil.qq.client import QQ
 from yggdrasil.qq.model import Login, Message, Sender
-from yggdrasil.settings import Settings
 
 OWNER, BOT = 39001, 10002
 SAID = ToolCallPart("final_result", {"mode": "reply", "text": "好"})
@@ -40,8 +35,7 @@ def _owner(snapshot: Callable[..., runtime.Snapshot]) -> None:
 
 def _ctx(held: str | None = None) -> RunContext[Deps]:
     """A tool's context in the run of one instruction from the owner; ``held`` is what that run found waiting."""
-    deps = Deps(cast(QQ, None), None, OWNER, Settings(), Handles(), "ops", ops=OpsState(held=held))
-    return RunContext(deps=deps, model=TestModel(), usage=RunUsage())
+    return run_ctx(group_id=None, user_id=OWNER, task="ops", ops=OpsState(held=held))
 
 
 def _offered(ctx: RunContext[Deps]) -> set[str]:
@@ -49,16 +43,10 @@ def _offered(ctx: RunContext[Deps]) -> set[str]:
 
 
 @pytest.fixture
-async def provider() -> AsyncIterator[int]:
-    """A provider the owner created through the dashboard's API; whatever is left of it is removed afterwards."""
-    made = await api_call(
-        _ctx(), "POST", "/providers", body={"name": f"pytest-{uuid.uuid4().hex[:8]}", "base_url": "https://x.invalid"}
-    )
-    provider_id = json.loads(made)["id"]
-    yield provider_id
-    async with get_session() as s:
-        await s.execute(delete(Provider).where(Provider.id == provider_id))
-        await s.execute(delete(ConfigAudit).where(ConfigAudit.actor == f"qq:{OWNER}"))
+async def provider() -> int:
+    """A provider the owner created through the dashboard's API."""
+    made = await api_call(_ctx(), "POST", "/providers", body={"name": "x", "base_url": "https://x.invalid"})
+    return json.loads(made)["id"]
 
 
 async def _audited() -> list[tuple[str, str]]:
@@ -76,12 +64,7 @@ async def _exists(provider_id: int) -> bool:
 async def test_an_unmarked_write_runs_at_once_and_is_audited_as_the_superuser(provider: int) -> None:
     ctx = _ctx()
 
-    renamed = await api_call(
-        ctx,
-        "put",
-        f"/api/providers/{provider}",
-        body={"name": f"pytest-{uuid.uuid4().hex[:8]}", "base_url": "http://y"},
-    )
+    renamed = await api_call(ctx, "put", f"/api/providers/{provider}", body={"name": "y", "base_url": "http://y"})
 
     assert json.loads(renamed)["base_url"] == "http://y"
     assert await _audited() == [("provider", "create"), ("provider", "update")]
@@ -156,18 +139,13 @@ async def test_the_reference_of_an_area_shows_how_to_call_it_and_what_waits_for_
     assert "providers" in unknown  # names the areas there are
 
 
-@pytest.mark.db
 async def test_only_an_instruction_that_says_so_may_confirm_the_held_call() -> None:
     script = Script(SAID, SAID)
     qq = FakeQQ({"login": Login(BOT, "Yggdrasil")}, self_id=BOT)
     await api_call(_ctx(), "DELETE", "/providers/1")
-    try:
-        for words in ("供应商有哪些", "确认"):
-            m = incoming(words, group_id=None, user_id=OWNER, self_id=BOT)
-            await ops_agent.run_ops(qq, m, words, ports=quiet_ports(script, rows=True))
-    finally:
-        async with get_session() as s:
-            await s.execute(delete(Invocation).where(Invocation.user_id == OWNER))
+    for words in ("供应商有哪些", "确认"):
+        m = incoming(words, group_id=None, user_id=OWNER, self_id=BOT)
+        await ops_agent.run_ops(qq, m, words, ports=quiet_ports(script))
 
     other, confirming = script.tools
     assert "confirm_pending" not in other
@@ -197,14 +175,9 @@ async def test_the_instruction_is_read_like_a_chat_request(
     ]
     async with get_session() as s:
         s.add(UserAlias(group_id=group, user_id=member, name="阿明"))
-    try:
-        m = incoming(said, group_id=group, user_id=OWNER, self_id=BOT, message_id=42, to_me=True, reply=quoted)
-        ports = quiet_ports(script, rows=True)
-        await ops_agent.run_ops(qq, m, f"封禁 @{member} 240s", ports=ports)  # as the trigger cuts the arguments
-    finally:
-        async with get_session() as s:
-            await s.execute(delete(Invocation).where(Invocation.group_id == group))
-            await s.execute(delete(UserAlias).where(UserAlias.group_id == group))
+    m = incoming(said, group_id=group, user_id=OWNER, self_id=BOT, message_id=42, to_me=True, reply=quoted)
+    instruction = f"封禁 @{member} 240s"  # as the trigger cuts the arguments
+    await ops_agent.run_ops(qq, m, instruction, ports=quiet_ports(script))
 
     [tools], [prompt] = script.tools, script.prompts
     assert f"封禁 @阿明({member}) 240s (img#2)" in prompt  # who, by name and number, and the picture sent along
@@ -225,11 +198,7 @@ async def test_replying_to_one_of_the_bots_messages_lets_ops_recall_it(
     script = Script(SAID)
     qq = FakeQQ({"login": Login(BOT, "Yggdrasil")}, self_id=BOT)
     mine = Message(41, group, Sender(BOT, "Yggdrasil"), 1760000000, [seg.text("发错了的一条")])
-    try:
-        m = incoming("ops 撤回", group_id=group, user_id=OWNER, self_id=BOT, message_id=42, to_me=True, reply=mine)
-        await ops_agent.run_ops(qq, m, "撤回", ports=quiet_ports(script, rows=True))
-    finally:
-        async with get_session() as s:
-            await s.execute(delete(Invocation).where(Invocation.group_id == group))
+    m = incoming("ops 撤回", group_id=group, user_id=OWNER, self_id=BOT, message_id=42, to_me=True, reply=mine)
+    await ops_agent.run_ops(qq, m, "撤回", ports=quiet_ports(script))
 
     assert "recall_message" in script.tools[0]

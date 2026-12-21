@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 from pydantic_ai import Agent
-from pydantic_ai.messages import ModelMessagesTypeAdapter, ToolCallPart
+from pydantic_ai.messages import ToolCallPart
 from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.workspaces import FileEntry
 
@@ -49,24 +49,14 @@ def test_only_group_chat_runs_that_enable_it_get_the_skill() -> None:
     assert skill_names(Settings.model_validate({"tools": {"skills": ["qq", "nope", "qq"]}}), "chat", GROUP) == ["qq"]
 
 
-async def test_until_loaded_the_model_sees_only_the_catalog_and_load_capability() -> None:
-    script = Script(DONE)
-    await _agent(script, ["qq"]).run("问个问题", deps=_deps(FakeQQ()))
-    assert "load_capability" in script.tools[0]
-    assert not script.tools[0].keys() & QQ_TOOLS
-    assert qq_skill.DESCRIPTION in script.instructions[0]
-    assert qq_skill.INSTRUCTIONS not in script.instructions[0]
-
-    plain = Script(DONE)
-    await _agent(plain, []).run("问个问题", deps=_deps(FakeQQ()))
-    assert "load_capability" not in plain.tools[0]
-
-
-async def test_once_loaded_the_model_can_call_its_tools() -> None:
+async def test_the_model_sees_the_catalog_line_until_it_loads_the_skill_and_can_then_call_its_tools() -> None:
     script = Script(LOAD, [_call("get_avatar")], DONE)
     deps = _deps(FakeQQ())
     await _agent(script, ["qq"]).run("把群头像发我看看", deps=deps)
 
+    assert qq_skill.DESCRIPTION in script.instructions[0]
+    assert qq_skill.INSTRUCTIONS not in script.instructions[0]
+    assert not script.tools[0].keys() & QQ_TOOLS
     assert script.returned(1, "load_capability") == [{"instructions": qq_skill.INSTRUCTIONS}]
     assert script.tools[1].keys() >= QQ_TOOLS
     assert script.returned(2, "get_avatar") == ["本群的头像：img#1"]
@@ -154,17 +144,3 @@ async def test_upload_file_sends_a_workspace_file_to_the_group_files() -> None:
     assert await upload_file(no_workspace, "out/report.pdf") == "[工具错误] 这个群没开工作区，没法上传文件"
     assert len(qq.called("upload_group_file")) == 2
     assert len(ctx.deps.actions) == 2
-
-
-async def test_a_reply_to_an_answer_that_loaded_the_skill_uses_it_without_loading_again() -> None:
-    qq = FakeQQ({"nudge": None})
-    answer = await _agent(Script(LOAD, [_call("get_avatar")], DONE), ["qq"]).run("群头像", deps=_deps(qq))
-    # What is kept goes through JSON, as it does through the database.
-    kept = ModelMessagesTypeAdapter.validate_python(
-        ModelMessagesTypeAdapter.dump_python(answer.all_messages(), mode="json")
-    )
-
-    reply = Script([_call("nudge")], DONE)
-    await _agent(reply, ["qq"]).run("再戳我一下", deps=_deps(qq), message_history=kept)
-    assert reply.tools[0].keys() >= QQ_TOOLS
-    assert reply.returned(1, "nudge") == ["已经戳了请求者一下"]

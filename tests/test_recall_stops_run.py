@@ -2,6 +2,7 @@
 who also has the asker told."""
 
 import asyncio
+from collections.abc import Callable
 from typing import Any
 from uuid import uuid4
 
@@ -10,7 +11,9 @@ import pytest
 from tests.support.groups import fresh_group
 from tests.support.qq import FakeQQ, incoming
 from tests.support.run import CHAT, HeldModel, answer, quiet_ports, without_database
+from yggdrasil import runtime
 from yggdrasil.execution import recalls, runner
+from yggdrasil.ops import agent as ops_agent
 from yggdrasil.pipeline import invoke
 from yggdrasil.qq.model import Login
 from yggdrasil.settings import Settings
@@ -94,3 +97,22 @@ async def test_an_admin_stopping_the_run_cancels_it_and_has_the_asker_told(monke
     assert said == [(GROUP, "这次回答被管理员终止了")]
     assert finished == [("cancelled", "管理员在控制台终止")]
     assert not runner.stop(invocation, "再来一次")  # the run is over: nothing of it is left to stop
+
+
+async def test_recalling_an_ops_instruction_stops_it(snapshot: Callable[..., runtime.Snapshot]) -> None:
+    snapshot(superusers=frozenset({ALICE}))
+    held = HeldModel({"mode": "done"})
+    finished: list[tuple[str, str | None]] = []
+
+    async def finish_row(_id: Any, status: str, error: str | None, *_a: Any, **_k: Any) -> None:
+        finished.append((status, error))
+
+    qq = FakeQQ({"login": Login(SELF, "Yggdrasil")}, self_id=SELF)
+    m = incoming("ops 查一下", group_id=GROUP, user_id=ALICE, self_id=SELF, message_id=TRIGGER, to_me=True)
+    ports = quiet_ports(held.model, finish_row=finish_row)
+    task = asyncio.create_task(ops_agent.run_ops(qq, m, "查一下", ports=ports))
+    async with asyncio.timeout(5):
+        await held.streaming.wait()
+        assert recalls.recall(GROUP, TRIGGER)
+        assert await task == "cancelled"
+    assert finished == [("cancelled", "原消息已撤回")]

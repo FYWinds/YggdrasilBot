@@ -6,13 +6,13 @@ from typing import Any, Literal
 import pytest
 
 from tests.support.groups import fresh_group
+from tests.support.jobs import job
 from tests.support.qq import FakeQQ, incoming
 from tests.support.run import CHAT, Script, answer, quiet_ports, without_database
 from yggdrasil.execution.record import Meta
 from yggdrasil.moderation.guard import Verdict
 from yggdrasil.pipeline import invoke, reply, report
 from yggdrasil.qq.model import Dropped, Login
-from yggdrasil.sandbox.job_model import Job
 from yggdrasil.settings import Settings
 
 GROUP, SELF, ALICE = fresh_group(), 10001, 20001
@@ -87,20 +87,11 @@ async def test_a_job_report_quotes_the_request_first_and_bills_what_the_job_spen
         return "阿丽"
 
     monkeypatch.setattr(report, "member_label", member_label)
-    job = Job(
-        id="j1",
+    finished = job(
+        GROUP,
         kind="agent",
-        group_id=GROUP,
         user_id=ALICE,
         trigger_message_id=7,
-        invocation_id=None,
-        request_text="做个网页",
-        title="网页",
-        spec="做个网页",
-        workspace="site",
-        claim="claim-1",
-        created_at=0.0,
-        deadline=0.0,
         status="succeeded",
         result="页面在 /workspace/site",
         model="claude-a",
@@ -109,7 +100,7 @@ async def test_a_job_report_quotes_the_request_first_and_bills_what_the_job_spen
     qq = FakeQQ({"login": Login(SELF, "Yggdrasil"), "send": 40}, self_id=SELF)
     seen, script = Records(), Script(answer(text="做好了"))
     settings = Settings.model_validate({"moderation": {"enabled": False}})
-    assert await report.ReportInvocator(qq, job, settings, ports=seen.ports(script)).run() == "ok"
+    assert await report.ReportInvocator(qq, finished, settings, ports=seen.ports(script)).run() == "ok"
 
     assert "页面在 /workspace/site" in script.prompts[0]
     assert [name for name, _ in qq.calls if name.startswith("send")] == ["send", "send_forward"]

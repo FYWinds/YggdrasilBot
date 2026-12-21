@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 from pydantic_ai import Agent, RunContext, Tool
-from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
+from pydantic_ai.messages import ModelMessage, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from tests.support.groups import fresh_group
@@ -115,10 +115,6 @@ async def test_live_writes_carry_the_latest_state_and_end_with_stop() -> None:
     assert written == [1, 4]
 
 
-def _never(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
-    raise AssertionError("agents stream")
-
-
 async def test_the_console_shows_an_answer_while_the_model_writes_it() -> None:
     # The prod case: one request wrote for 134 seconds and the console showed nothing but the request.
     writing, release = asyncio.Event(), asyncio.Event()
@@ -131,7 +127,7 @@ async def test_the_console_shows_an_answer_while_the_model_writes_it() -> None:
         yield "第二句。"
 
     recorder, notes = TranscriptRecorder(on_change=lambda: changes.append(1)), TraceNotes()
-    model = MeteredModel(FunctionModel(_never, stream_function=stream), task="chat", label="test", display="test")
+    model = MeteredModel(FunctionModel(stream_function=stream), task="chat", label="test", display="test")
     async with asyncio.timeout(5):
         task = asyncio.create_task(Agent(model, capabilities=[recorder]).run("在吗", event_stream_handler=drain_events))
         await writing.wait()
@@ -161,7 +157,7 @@ async def test_what_the_model_had_written_stays_when_its_request_is_cut_off() ->
         await asyncio.Event().wait()
 
     recorder, notes = TranscriptRecorder(), TraceNotes()
-    model = MeteredModel(FunctionModel(_never, stream_function=stream), task="chat", label="test", display="test")
+    model = MeteredModel(FunctionModel(stream_function=stream), task="chat", label="test", display="test")
     async with asyncio.timeout(5):
         task = asyncio.create_task(Agent(model, capabilities=[recorder]).run("在吗", event_stream_handler=drain_events))
         await writing.wait()
@@ -180,7 +176,7 @@ async def test_an_answer_ended_for_invisible_characters_says_so_in_the_transcrip
         raise AssertionError("the answer was ended")
 
     recorder, notes = TranscriptRecorder(), TraceNotes()
-    model = MeteredModel(FunctionModel(_never, stream_function=stream), task="chat", label="test", display="test")
+    model = MeteredModel(FunctionModel(stream_function=stream), task="chat", label="test", display="test")
     await Agent(model, capabilities=[recorder]).run("在吗", event_stream_handler=drain_events)
 
     shown = entries(recorder, notes)

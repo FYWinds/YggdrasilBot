@@ -9,49 +9,34 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+from pydantic_ai import RunContext, Tool
 from pydantic_ai.messages import ToolCallPart
-from sqlalchemy import delete
+from pydantic_ai.usage import UsageLimits
 
 from tests.support.plugin import load_plugin
 from tests.support.qq import FakeQQ, incoming
-from tests.support.run import CHAT, Script, answer, quiet_ports
+from tests.support.run import CHAT, Script, answer, quiet_ports, resolved_model
+from tests.support.triggers import rule
 from yggdrasil import runtime
-from yggdrasil.db.models import ConfigAudit, Invocation
-from yggdrasil.db.session import get_session
+from yggdrasil.agent.budget import SPENT
+from yggdrasil.agent.deps import Deps
 from yggdrasil.delivery import private
 from yggdrasil.delivery.notify import notify_admins
 from yggdrasil.execution.runner import RunPorts
-from yggdrasil.llm.registry import TaskNotConfigured
+from yggdrasil.llm.registry import ResolvedModel, TaskNotConfigured
 from yggdrasil.moderation.guard import Verdict
 from yggdrasil.ops import agent as ops_agent
 from yggdrasil.pipeline import invoke
 from yggdrasil.qq.model import Incoming, Login
-from yggdrasil.runtime import TriggerRule
 from yggdrasil.settings import Settings
 
 OWNER, FRIEND, BOT = 48201, 48202, 10002
 NOTICE = "收到反馈 F19（回答）\n群 1090641707，QQ 1506894594\n群友说例子举得不好。\n原话：ygg你真根号四啊"
 LOAD = ToolCallPart("load_capability", {"id": "ops"})
 ANSWER = answer("plain", "已把 F19 标为无效")
-
-
-def _rule(id: int, handler: str, match_type: str, patterns: tuple[str, ...] = (), **kw: Any) -> TriggerRule:
-    base: dict[str, Any] = {
-        "scope": "global",
-        "group_id": None,
-        "arg_template": None,
-        "require_mention": False,
-        "target": "quoted_or_self",
-        "priority": 100,
-        "cooldown_s": 0,
-        "allowed_roles": (),
-    }
-    return TriggerRule(id=id, handler=handler, match_type=match_type, patterns=patterns, **{**base, **kw})
-
-
 RULES = (
-    _rule(5, "chat", "mention"),
-    _rule(12, "admin.ops", "regex", (r"^(?i:ops)(?![A-Za-z0-9_])",), require_mention=True, priority=5),
+    rule(5, "chat", "mention"),
+    rule(12, "admin.ops", "regex", (r"^(?i:ops)(?![A-Za-z0-9_])",), require_mention=True, priority=5),
 )
 
 
@@ -96,13 +81,6 @@ async def test_only_a_superusers_private_chat_is_kept_and_only_its_newest_messag
     assert newest not in [line.message_id for line in await private.recent(OWNER, before=newest)]
 
 
-async def test_a_notice_to_the_superusers_is_part_of_their_private_chat() -> None:
-    qq = _qq()
-    await notify_admins(qq, NOTICE)
-    [line] = await private.recent(OWNER)
-    assert (line.text, line.is_self) == (NOTICE, True)
-
-
 async def test_what_a_superuser_says_in_private_starts_chat_without_a_command_word() -> None:
     plugin: ModuleType = load_plugin()
     resolved = await plugin.dispatch(_qq(), _says("无效"))
@@ -130,7 +108,31 @@ async def test_the_ops_agent_reads_the_notice_an_unquoted_instruction_is_about()
     assert NOTICE not in after
     assert "<最近私聊-" in script.instructions[0]  # and is told what that block is
     # Its answer is the next thing said in that chat.
-    assert [line.text for line in await private.recent(OWNER)] == [NOTICE, "已把 F19 标为无效"]
+    said = [(line.text, line.is_self) for line in await private.recent(OWNER)]
+    assert said == [(NOTICE, True), ("已把 F19 标为无效", True)]
+
+
+async def test_an_ops_run_out_of_tool_calls_still_answers() -> None:
+    look = ToolCallPart("api_reference", {"area": "settings"})
+    script = Script(look, look, ToolCallPart("final_result", {"mode": "reply", "text": "查完了"}))
+
+    def model(task: str, **_: Any) -> ResolvedModel:
+        return resolved_model(script, task=task, limits=UsageLimits(request_limit=5, tool_calls_limit=1))
+
+    assert await ops_agent.run_ops(_qq(), _says("查设置"), "查设置", ports=quiet_ports(model=model)) == "reply"
+    assert script.returned(2) == [SPENT]
+
+
+async def test_an_ops_run_that_fails_says_what_it_had_done(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def write(ctx: RunContext[Deps]) -> str:
+        ctx.deps.actions.append("改了设置")
+        return "ok"
+
+    monkeypatch.setattr(ops_agent, "ops_tools", lambda _deps: [Tool(write)])
+    qq, script = _qq(), Script(ToolCallPart("write", {}))  # the request after it fails: nothing is left to play
+    assert await ops_agent.run_ops(qq, _says("改设置"), "改设置", ports=quiet_ports(script)) == "failed"
+    assert "出错了：IndexError" in _texts(qq)[-1]
+    assert "改了设置" in _texts(qq)[-1]
 
 
 @pytest.mark.db
@@ -139,12 +141,7 @@ async def test_a_superuser_answers_a_notice_in_private_and_chat_acts_on_it_at_on
     await notify_admins(qq, NOTICE)
     card = {"group_id": 1090641707, "user_id": 1506894594, "card": "根号四"}
     script = Script(LOAD, ToolCallPart("qq_api", {"action": "set_group_member_card", "params": card}), ANSWER)
-    try:
-        assert await _chat(quiet_ports(script, rows=True), qq, "把他群名片改成根号四") == "ok"
-    finally:
-        async with get_session() as s:
-            await s.execute(delete(ConfigAudit).where(ConfigAudit.actor == f"qq:{OWNER}"))
-            await s.execute(delete(Invocation).where(Invocation.user_id == OWNER))
+    assert await _chat(quiet_ports(script, rows=True), qq, "把他群名片改成根号四") == "ok"
 
     assert "## 私聊" in script.instructions[0]
     assert NOTICE in script.prompts[0].partition("<最近私聊-")[2]

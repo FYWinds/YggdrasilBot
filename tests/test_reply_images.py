@@ -5,8 +5,6 @@ attached whatever the reply names."""
 import base64
 import io
 import json
-from types import SimpleNamespace
-from typing import Any
 
 import httpx
 import pytest
@@ -18,25 +16,23 @@ from pydantic_ai.workspaces import WorkspaceError
 from tests.support.agent import run_ctx
 from tests.support.files import color_of, colors, png
 from tests.support.groups import fresh_group
+from tests.support.jobs import job
 from tests.support.qq import FakeQQ
 from tests.support.routes import Routes
 from tests.support.run import Script, quiet_ports, resolved_model
 from tests.support.run import answer as one_section
-from yggdrasil import media
 from yggdrasil.agent.deps import Deps, Handles
 from yggdrasil.agent.tools import images as image_tools
 from yggdrasil.agent.tools import tools_for
 from yggdrasil.agent.tools.attachments import view_image
 from yggdrasil.agent.tools.images import check_reply_images
 from yggdrasil.config import APP_CONFIG
-from yggdrasil.delivery import send
 from yggdrasil.execution.runner import RunExecutor
 from yggdrasil.ingest.writer import IncomingMessage
 from yggdrasil.moderation.image import ImageVerdict
 from yggdrasil.pipeline import report
 from yggdrasil.pipeline.reply import run_reply
 from yggdrasil.qq.model import Login, Node, Sent
-from yggdrasil.sandbox.job_model import Job
 from yggdrasil.schema import BotReply, Section
 from yggdrasil.settings import Settings
 from yggdrasil.transcript.capture import entries
@@ -204,14 +200,8 @@ def _plain(text: str, images: list[str] | None = None) -> ToolCallPart:
 
 
 async def test_a_plain_answer_is_one_ordinary_message_with_its_pictures(
-    monkeypatch: pytest.MonkeyPatch, recorded: list[IncomingMessage]
+    recorded: list[IncomingMessage], kept_pictures: dict[str, bytes]
 ) -> None:
-    kept: list[dict[str, Any]] = []
-
-    async def store_blobs(blobs: dict[str, Any]) -> None:
-        kept.append(blobs)
-
-    monkeypatch.setattr(send, "store_blobs", store_blobs)
     handles = Handles()
     handles.add("image", {"url": CAT, "summary": "[图片]"})
     settings = Settings.model_validate({"moderation": {"enabled": False}, "interaction": {"quote_reply": "always"}})
@@ -226,7 +216,7 @@ async def test_a_plain_answer_is_one_ordinary_message_with_its_pictures(
     assert segments[1]["data"]["text"] == "就是这只猫"
     assert base64.b64decode(segments[2]["data"]["uri"].removeprefix("base64://")) == png("orange")
     assert [r.qq_message_id for r in recorded] == [42]
-    assert len(kept) == 1  # the picture is kept for a later reply to this message
+    assert len(kept_pictures) == 1  # the picture is kept for a later reply to this message
 
 
 async def test_a_plain_answer_over_the_limit_goes_out_as_a_forward() -> None:
@@ -281,15 +271,10 @@ def test_only_images_each_once_may_be_named() -> None:
 
 
 async def test_a_picture_made_by_an_earlier_answer_is_read_back_or_reported_missing(
-    monkeypatch: pytest.MonkeyPatch,
+    kept_pictures: dict[str, bytes],
 ) -> None:
     """A reply that continues an answer gets its handles back, but not the bytes of the images it made."""
-    kept: dict[str, bytes] = {"sha-kept": png("green")}
-
-    async def stored(sha: str) -> Any:
-        return SimpleNamespace(data=kept[sha]) if sha in kept else None
-
-    monkeypatch.setattr(media, "stored_blob", stored)
+    kept_pictures["sha-kept"] = png("green")
     ctx = run_ctx(settings=UNMODERATED)
     ctx.deps.handles.add("image", {"blob": "sha-kept", "caption": "旧图", "made": "render"})
     ctx.deps.handles.add("image", {"blob": "sha-gone", "caption": "", "made": "show"})
@@ -335,29 +320,14 @@ async def test_a_finished_jobs_pictures_are_attached_after_the_sections(monkeypa
         configured = True
 
         async def backend_for(self, _group_id: int, _name: str) -> tuple[Workspace, str]:
-            return Workspace(), "claim-1"
+            return Workspace(), "c"
 
     monkeypatch.setattr(report, "manager", Manager)
-    job = Job(
-        id="j1",
-        kind="agent",
-        group_id=GROUP,
-        user_id=ALICE,
-        trigger_message_id=7,
-        invocation_id=None,
-        request_text="做个网页",
-        title="网页",
-        spec="做个网页",
-        workspace="site",
-        claim="claim-1",
-        created_at=0.0,
-        deadline=0.0,
-        status="succeeded",
-        images=[{"path": "/workspace/lost.png"}, {"path": "/workspace/shot.png", "caption": "效果"}],
-    )
+    pictures = [{"path": "/workspace/lost.png"}, {"path": "/workspace/shot.png", "caption": "效果"}]
+    finished = job(GROUP, status="succeeded", images=pictures)
     run = Run(_answer(("做好了", [])))
     deps = run.deps()
-    notes = await report.attach_job_images(job, deps)
+    notes = await report.attach_job_images(finished, deps)
     assert notes == ["/workspace/lost.png 读不出来（sandboxd went away）"]  # one lost picture, not the whole report
     assert await run.go(deps=deps) == "ok"
     assert run.nodes()[:2] == ["做好了", "效果:blue"]

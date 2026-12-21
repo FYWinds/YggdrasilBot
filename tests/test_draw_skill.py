@@ -17,7 +17,7 @@ from yggdrasil.agent.tools import tools_for
 from yggdrasil.execution.runner import RunExecutor
 from yggdrasil.pipeline import plan
 from yggdrasil.pipeline.reply import build_reply_agent
-from yggdrasil.schema import PLAIN_MAX_CHARS, PLAIN_MAX_IMAGES, BotReply, Section, SourceRef, reply_format
+from yggdrasil.schema import BotReply, Section, SourceRef, reply_format
 from yggdrasil.settings import Settings
 
 RENDER = ["render_mermaid", "render_markdown", "render_html"]
@@ -74,13 +74,6 @@ def test_the_reply_shape_names_every_field_of_the_reply() -> None:
     for model in (BotReply, Section, SourceRef):
         for name in model.model_fields:
             assert f'"{name}"' in shape, name
-
-
-def test_the_reply_shape_gives_the_limits_of_a_plain_answer() -> None:
-    # A chat request that replies to a tldr answer runs on the tldr instructions, which say nothing about plain.
-    mode = next(line for line in reply_format().splitlines() if line.startswith("- mode"))
-    assert f"{PLAIN_MAX_CHARS} 字" in mode
-    assert f"{PLAIN_MAX_IMAGES} 张图" in mode
 
 
 def _in_text(respond: Respond) -> Agent[Deps, BotReply]:

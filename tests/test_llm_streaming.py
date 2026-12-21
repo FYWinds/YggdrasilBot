@@ -13,13 +13,18 @@ from pydantic_ai.models.fallback import FallbackModel
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 
 from yggdrasil.llm.errors import note_fallback
-from yggdrasil.llm.streaming import FIRST_EVENT_S, IDLE_S, INVISIBLE_RUN, TOTAL_S, MeteredModel, drain_events
+from yggdrasil.llm.streaming import (
+    FIRST_EVENT_S,
+    IDLE_S,
+    INVISIBLE_RUN,
+    RUN_STATS,
+    TOTAL_S,
+    MeteredModel,
+    RunStats,
+    drain_events,
+)
 
 pytestmark = pytest.mark.looptime
-
-
-def _never(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
-    raise AssertionError("requests stream")
 
 
 def _model(name: str, *waits: float) -> MeteredModel:
@@ -30,9 +35,7 @@ def _model(name: str, *waits: float) -> MeteredModel:
             await asyncio.sleep(wait)
             yield f"{name}{i} "
 
-    return MeteredModel(
-        FunctionModel(_never, stream_function=stream, model_name=name), task="chat", label=name, display=name
-    )
+    return MeteredModel(FunctionModel(stream_function=stream, model_name=name), task="chat", label=name, display=name)
 
 
 async def _ask(model: MeteredModel | FallbackModel) -> str:
@@ -42,7 +45,13 @@ async def _ask(model: MeteredModel | FallbackModel) -> str:
 
 async def test_a_model_that_does_not_start_in_time_hands_over_to_the_next_one() -> None:
     silent, ready = _model("silent", FIRST_EVENT_S + 1), _model("ready", 1)
-    assert await _ask(FallbackModel(silent, ready, fallback_on=note_fallback)) == "ready0 "
+    stats = RunStats()
+    token = RUN_STATS.set(stats)
+    try:
+        assert await _ask(FallbackModel(silent, ready, fallback_on=note_fallback)) == "ready0 "
+    finally:
+        RUN_STATS.reset(token)
+    assert (stats.labels, stats.models) == (["ready"], ["ready"])  # what the record and the reply name
 
 
 async def test_a_stream_that_stops_midway_fails_the_request() -> None:
@@ -82,7 +91,7 @@ async def test_an_answer_that_turns_into_invisible_characters_ends_there_and_is_
             await asyncio.sleep(1)
             yield "\u200b\u200c\u200c\u200b\u200d" * 2
 
-    model = MeteredModel(FunctionModel(_never, stream_function=stream), task="chat", label="filler", display="filler")
+    model = MeteredModel(FunctionModel(stream_function=stream), task="chat", label="filler", display="filler")
     loop = asyncio.get_running_loop()
     started = loop.time()
     result = await Agent(model, output_type=int).run("在吗", event_stream_handler=drain_events)
@@ -102,5 +111,5 @@ async def test_a_short_run_of_invisible_characters_is_left_alone() -> None:
         for word in words:
             yield word
 
-    model = MeteredModel(FunctionModel(_never, stream_function=stream), task="chat", label="zwj", display="zwj")
+    model = MeteredModel(FunctionModel(stream_function=stream), task="chat", label="zwj", display="zwj")
     assert await _ask(model) == "".join(words)

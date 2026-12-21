@@ -29,6 +29,8 @@ from yggdrasil.delivery import send
 from yggdrasil.ingest.writer import WRITER, IncomingMessage
 from yggdrasil.llm import registry
 from yggdrasil.qq import state as qq_state
+from yggdrasil.tools import grok, x
+from yggdrasil.tools.web import fetch
 
 TEST_DB = os.environ.get("YGG_TEST_DB") == "1"
 # Tagged on every connection the suite opens, so a test counting connections skips a bot sharing the database.
@@ -183,9 +185,12 @@ def _empty_redis() -> None:
 
 @pytest.fixture(autouse=True)
 def _reset_process_state() -> Iterator[None]:
-    """Reset process-global ingest queue and QQ connection state between tests (M40)."""
+    """Reset the process-global ingest queue and QQ connection state between tests (M40), and empty the caches of
+    pages, X posts and Grok answers."""
     WRITER.reset()
     qq_state.reset()
+    for module in (fetch, x, grok):
+        module._cache.clear()
     yield
     WRITER.reset()
     qq_state.reset()

@@ -1,12 +1,13 @@
 """record_feedback: what a member says about the bot becomes a row for its maintainers, and a private message to the
-superusers (rows in the local database are removed afterwards)."""
+superusers."""
 
-from collections.abc import AsyncIterator, Callable
+import asyncio
+from collections.abc import Callable
 from typing import Any
 
 import pytest
 from pydantic_ai.messages import ToolCallPart
-from sqlalchemy import delete, select
+from sqlalchemy import select
 
 from tests.support.agent import run_ctx
 from tests.support.db import insert_message
@@ -17,7 +18,6 @@ from tests.support.run import answer as reply
 from yggdrasil import runtime
 from yggdrasil.agent.tools import feedback
 from yggdrasil.db.models import Feedback, Invocation
-from yggdrasil.db.models import Message as StoredMessage
 from yggdrasil.db.session import get_session
 from yggdrasil.pipeline import invoke
 from yggdrasil.qq.model import Login, Message, Sender
@@ -30,18 +30,13 @@ GROUP, BOT, ALICE, BOB, OWNER = fresh_group(), 10002, 20001, 20002, 30001
 
 
 @pytest.fixture(autouse=True)
-async def _rows(snapshot: Callable[..., runtime.Snapshot]) -> AsyncIterator[None]:
+def _owner(snapshot: Callable[..., runtime.Snapshot]) -> None:
     snapshot(superusers=frozenset({OWNER}))
-    yield
-    async with get_session() as s:
-        await s.execute(delete(Feedback).where(Feedback.group_id == GROUP))
-        await s.execute(delete(Invocation).where(Invocation.group_id == GROUP))
-        await s.execute(delete(StoredMessage).where(StoredMessage.group_id == GROUP))
 
 
 async def _stored() -> list[Feedback]:
     async with get_session() as s:
-        return list(await s.scalars(select(Feedback).where(Feedback.group_id == GROUP).order_by(Feedback.id)))
+        return list(await s.scalars(select(Feedback).order_by(Feedback.id)))
 
 
 def _told(qq: FakeQQ) -> list[tuple[int, str]]:
@@ -133,6 +128,14 @@ async def test_a_run_records_only_a_few_and_none_without_a_summary() -> None:
         ("想要功能 1", "unverified"),
     ]
     assert len(_told(qq)) == 1
+
+
+async def test_remarks_recorded_side_by_side_share_the_cap() -> None:
+    ctx = run_ctx(qq=FakeQQ(), group_id=GROUP, user_id=ALICE, request_text="太慢了")
+    calls = [feedback.record_feedback(ctx, "bug", f"问题 {i}", "太慢了") for i in range(feedback.MAX_PER_RUN + 2)]
+    results = [str(result) for result in await asyncio.gather(*calls)]
+    assert sum("不用再记" in result for result in results) == 2
+    assert len(await _stored()) == feedback.MAX_PER_RUN
 
 
 async def _reply_to_an_answer(script: Script, words: str, answer: int, **tools: Any) -> tuple[invoke.Invocator, FakeQQ]:

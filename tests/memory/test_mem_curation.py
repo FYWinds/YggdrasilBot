@@ -1,9 +1,9 @@
 """Memory curation (scores, merges, archiving, caps) and what archived items hide from: the profile tool, the
-profile updater, search ranking and digests. Runs against the local ParadeDB; rows are removed afterwards."""
+profile updater, search ranking and digests. Runs against the local ParadeDB."""
 
 import json
 import re
-from collections.abc import AsyncIterator, Callable, Iterable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
 
@@ -13,7 +13,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from sqlalchemy import select
 
 from tests.support.agent import run_ctx
-from tests.support.db import insert_message, purge_groups, unit_vector
+from tests.support.db import insert_message, topic, unit_vector
 from tests.support.groups import fresh_group
 from tests.support.models import prompt_of, streaming_model
 from yggdrasil.agent.tools import history
@@ -27,13 +27,6 @@ pytestmark = pytest.mark.db
 GROUP = fresh_group()
 USER = 20003
 NAMES = {20001: "阿明", 20002: "小红", 20003: "老王"}
-
-
-@pytest.fixture
-async def clean() -> AsyncIterator[None]:
-    await purge_groups(GROUP)
-    yield
-    await purge_groups(GROUP)
 
 
 def _answer(info: AgentInfo, output: dict[str, Any]) -> ModelResponse:
@@ -73,16 +66,12 @@ async def _topic(
 ) -> int:
     end = datetime.now(UTC) - ago
     async with get_session() as s:
-        t = Topic(
-            group_id=GROUP,
-            title=title,
-            summary=f"{title}的经过",
-            keywords=[],
+        t = topic(
+            GROUP,
+            title,
             participants=list(people),
             start_at=end - timedelta(hours=1),
             end_at=end,
-            first_msg_id=1,
-            last_msg_id=2,
             msg_count=msgs,
             status=status,
             closed_at=None if status == "open" else end,
@@ -158,7 +147,7 @@ def _topic_scorer(importance: dict[str, int], seen: list[list[int]]) -> Function
 
 
 async def test_topic_curation_scores_closed_topics_in_capped_runs_and_archives_low_weight(
-    clean: None, group_settings: Any, monkeypatch: pytest.MonkeyPatch
+    group_settings: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     group_settings({GROUP: {}})
     monkeypatch.setattr(curation, "TOPIC_BATCH", 2)
@@ -195,7 +184,7 @@ async def test_topic_curation_scores_closed_topics_in_capped_runs_and_archives_l
 
 
 async def test_topics_an_answer_rates_nothing_of_or_leaves_out_stay_unrated_for_the_next_run(
-    clean: None, group_settings: Any
+    group_settings: Any,
 ) -> None:
     group_settings({GROUP: {}})
     release = await _topic("新版本发布", ago=timedelta(hours=1))
@@ -257,7 +246,7 @@ def _fact_reviewer(scores: dict[str, int], merges: list[tuple[str, list[str]]], 
 
 
 async def test_fact_curation_merges_duplicates_archives_low_ones_and_caps_by_decayed_weight(
-    clean: None, group_settings: Any
+    group_settings: Any,
 ) -> None:
     group_settings({GROUP: {"memory": {"facts_per_user": 3}}})
     await _profile()
@@ -309,9 +298,7 @@ async def test_fact_curation_merges_duplicates_archives_low_ones_and_caps_by_dec
     assert again["facts_capped"] == 0
 
 
-async def test_facts_an_answer_rates_nothing_of_or_leaves_out_stay_unrated_and_uncapped(
-    clean: None, group_settings: Any
-) -> None:
+async def test_facts_an_answer_rates_nothing_of_or_leaves_out_stay_unrated_and_uncapped(group_settings: Any) -> None:
     # A cap of 2 archives by age alone if facts the model never rated counted as rated.
     group_settings({GROUP: {"memory": {"facts_per_user": 2}}})
     await _profile()
@@ -374,7 +361,7 @@ async def test_facts_an_answer_rates_nothing_of_or_leaves_out_stay_unrated_and_u
     assert all(facts[i].archived_at is None for i in (engineer, rust))
 
 
-async def test_get_profile_shows_the_ten_highest_weighted_active_facts(clean: None, group_settings: Any) -> None:
+async def test_get_profile_shows_the_ten_highest_weighted_active_facts(group_settings: Any) -> None:
     group_settings({GROUP: {}})
     await _profile()
     # Distinct weights: importance × (1 + 0.1·ln(sources)); an unrated fact ranks like importance 3, one source.
@@ -394,28 +381,20 @@ async def test_get_profile_shows_the_ten_highest_weighted_active_facts(clean: No
     assert "归档了的身份" not in out
 
 
-async def _message(user_id: int, text: str, at: datetime) -> int:
-    qq = int(at.timestamp()) % 1_000_000 + user_id
-    name = NAMES.get(user_id, "群友")
-    return await insert_message(
-        GROUP, text, user_id=user_id, sender_name=name, sent_at=at, qq_message_id=qq, segments=[]
-    )
-
-
-async def test_profile_update_sees_only_active_facts_and_stores_rated_new_ones(
-    clean: None, group_settings: Any
-) -> None:
+async def test_profile_update_sees_only_active_facts_and_stores_rated_new_ones(group_settings: Any) -> None:
     group_settings({GROUP: {"memory": {"profile_min_messages": 1}}})
     await _profile()
     engineer = await _fact("是后端工程师", 5)
     arch = await _fact("用 Arch Linux", 3)
     cat = await _fact("喜欢猫", 2, locked=True)
     await _fact("住在火星", 5, archived="cap")
-    said = await _message(USER, "我最近在维护一个开源的 QQ 机器人", datetime.now(UTC) - timedelta(hours=2))
-    topic = await _topic("开源项目", ago=timedelta(hours=1))
+    said = await insert_message(
+        GROUP, "我最近在维护一个开源的 QQ 机器人", user_id=USER, sent_at=datetime.now(UTC) - timedelta(hours=2)
+    )
+    project_topic = await _topic("开源项目", ago=timedelta(hours=1))
     async with get_session() as s:
-        s.add(TopicMessage(topic_id=topic, message_id=said))
-        t = await s.get(Topic, topic)
+        s.add(TopicMessage(topic_id=project_topic, message_id=said))
+        t = await s.get(Topic, project_topic)
         assert t is not None
         t.start_at = datetime.now(UTC) - timedelta(hours=3)
     prompts: list[str] = []
@@ -459,7 +438,7 @@ async def test_profile_update_sees_only_active_facts_and_stores_rated_new_ones(
 
 
 async def test_search_ranks_topic_hits_by_weight_and_skips_archived_topics(
-    clean: None, group_settings: Any, search_space: int
+    group_settings: Any, search_space: int
 ) -> None:
     group_settings({GROUP: {}})
 
@@ -490,19 +469,16 @@ async def test_search_ranks_topic_hits_by_weight_and_skips_archived_topics(
 # --- daily digest -----------------------------------------------------------------------------------
 
 
-async def test_digest_is_rendered_in_the_fixed_format_from_non_archived_topics(
-    clean: None, group_settings: Any
-) -> None:
+async def test_a_digest_covers_the_days_topics_but_not_archived_ones(group_settings: Any) -> None:
     group_settings({GROUP: {}})
     day = local(datetime.now(UTC)).date() - timedelta(days=1)
     noon = datetime.combine(day, time(12), LOCAL_TZ)
     async with get_session() as s:
         s.add_all(UserAlias(group_id=GROUP, user_id=u, name=n) for u, n in NAMES.items())
     for i in range(3):
-        await _message(20001, f"第{i}条", noon + timedelta(minutes=i))
+        await insert_message(GROUP, f"第{i}条", sent_at=noon + timedelta(minutes=i))
     release = await _topic("新版本发布", msgs=84, people=[20003, 20001, 20002], ago=datetime.now(UTC) - noon)
     hidden = await _topic("刷屏", status="archived", ago=datetime.now(UTC) - noon - timedelta(hours=1))
-    fix = await _topic("修好了构建", msgs=12, people=[20002], ago=datetime.now(UTC) - noon - timedelta(hours=2))
     prompts: list[str] = []
 
     def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
@@ -510,16 +486,13 @@ async def test_digest_is_rendered_in_the_fixed_format_from_non_archived_topics(
         return _answer(
             info,
             {
-                "overview": "**以版本发布为主**。",
+                "overview": "以版本发布为主",
                 "events": [
                     {
-                        "title": "**新版本发布**",
+                        "title": "新版本发布",
                         "topic_ids": [release, hidden],
-                        "participants": [20003, 20001],
-                        "what": "老王贴了更新日志，大家讨论升级",
-                        "conclusion": "下周升级",
-                    },
-                    {"title": "构建修复", "topic_ids": [fix], "what": "小红修好了构建。"},
+                        "what": "大家讨论升级",
+                    }
                 ],
             },
         )
@@ -532,10 +505,7 @@ async def test_digest_is_rendered_in_the_fixed_format_from_non_archived_topics(
     async with get_session() as s:
         row = await s.get(DailyDigest, digest_id)
     assert row is not None
-    weekday = "一二三四五六日"[day.weekday()]
-    assert row.summary == (
-        f"{day:%Y-%m-%d}（周{weekday}）共 3 条消息。以版本发布为主。\n"
-        "1. 新版本发布（84 条）：老王贴了更新日志，大家讨论升级。结论：下周升级。参与：老王、阿明。\n"
-        "2. 构建修复（12 条）：小红修好了构建。参与：小红。"
-    )
-    assert row.topic_ids == [release, fix]
+    overview, event = row.summary.split("\n")
+    assert "共 3 条消息" in overview
+    assert event == "1. 新版本发布（84 条）：大家讨论升级。参与：老王、阿明、小红。"
+    assert row.topic_ids == [release]

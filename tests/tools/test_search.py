@@ -54,10 +54,9 @@ EXA_PAYLOAD = {
 def _provider(
     kind: str, pid: int = 1, *, enabled: bool = True, limit: int | None = None, **params: Any
 ) -> SearchProviderInfo:
-    base = {"searxng": "http://searxng:8080", "exa": "https://api.exa.ai", "deepseek": "https://api.deepseek.com"}
-    return SearchProviderInfo(
-        pid, f"{kind}{pid}", kind, base[kind], None if kind == "searxng" else "k", enabled, pid, limit, params
-    )
+    base = "http://searxng:8080" if kind == "searxng" else search.DEFAULT_BASE_URLS[kind]
+    key = None if kind == "searxng" else "k"
+    return SearchProviderInfo(pid, f"{kind}{pid}", kind, base, key, enabled, pid, limit, params)
 
 
 def _hosts(routes: Routes) -> list[str]:
@@ -160,13 +159,14 @@ async def test_pool_falls_through_failure_and_empty_in_priority_order() -> None:
     assert hits[0].url == "https://ys.mihoyo.com/"
 
 
-async def test_pool_skips_disabled_and_exhausted_providers() -> None:
+async def test_pool_skips_disabled_exhausted_and_x_search_providers() -> None:
     routes = Routes({"searxng": httpx.Response(200, json=SEARXNG_PAYLOAD)})
 
     async def reserve(p: SearchProviderInfo) -> bool:
         return p.monthly_limit is None
 
-    providers = [_provider("exa", 1, limit=1300), _provider("exa", 2, enabled=False), _provider("searxng", 3)]
+    unusable = [_provider("exa", 1, limit=1300), _provider("exa", 2, enabled=False)]
+    providers = [*unusable, _provider("x", 3), _provider("grok", 4), _provider("searxng", 5)]
     async with routes.client() as client:
         await web_search("q", providers, client=client, reserve=reserve)
     assert _hosts(routes) == ["searxng"]

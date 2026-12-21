@@ -4,9 +4,7 @@ import math
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import delete
-
-from yggdrasil.db.base import EMBED_DIM, Base
+from yggdrasil.db.base import EMBED_DIM
 from yggdrasil.db.models import EmbedSpace, Message, Provider, Topic
 from yggdrasil.db.session import get_session
 from yggdrasil.qq.segments import text as text_seg
@@ -50,14 +48,6 @@ def topic(group_id: int, title: str, **columns: Any) -> Topic:
     base = {"summary": f"{title}的摘要", "start_at": now, "end_at": now}
     base |= {"first_msg_id": 1, "last_msg_id": 1, "msg_count": 1}
     return Topic(group_id=group_id, title=title, **(base | columns))
-
-
-async def purge_groups(*group_ids: int) -> None:
-    """Delete the groups' rows from every table keyed by group."""
-    async with get_session() as s:
-        for table in reversed(Base.metadata.sorted_tables):
-            if "group_id" in table.c:
-                await s.execute(delete(table).where(table.c.group_id.in_(group_ids)))
 
 
 def unit_vector(cos: float) -> list[float]:

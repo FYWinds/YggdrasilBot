@@ -7,7 +7,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
-from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart, ToolReturnPart
+from pydantic_ai.messages import ModelMessage, ModelResponse, ModelResponsePart, ToolCallPart, ToolReturnPart
 from pydantic_ai.models import Model
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 from pydantic_ai.tools import ToolDefinition
@@ -32,10 +32,10 @@ def answer(mode: str = "forward", text: str = "答案", images: list[str] | None
 
 
 class Script:
-    """A model that plays ``turns`` in order, each a tool call or several, and keeps what every request offered it,
-    told it and gave back. Pass it as ``respond``."""
+    """A model that plays ``turns`` in order, each one part or several tool calls, and keeps what every request offered
+    it, told it and gave back. Pass it as ``respond``."""
 
-    def __init__(self, *turns: ToolCallPart | list[ToolCallPart]) -> None:
+    def __init__(self, *turns: ModelResponsePart | list[ToolCallPart]) -> None:
         self.turns = list(turns)
         self.tools: list[dict[str, ToolDefinition]] = []
         self.instructions: list[str] = []

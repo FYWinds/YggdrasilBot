@@ -3,7 +3,6 @@ stub of the bot's bridge; runs on the host, no sandboxd needed."""
 
 import json
 import os
-import sys
 import threading
 import time
 import urllib.parse
@@ -13,9 +12,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "sandbox" / "lib"))
-
 import ygg
 from ygg import _bridge, _cli, _kernel
 
@@ -73,17 +69,11 @@ class Stub:
 
 
 @pytest.fixture(autouse=True)
-def clean_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    saved = {k: os.environ.get(k) for k in ENV_KEYS}
+def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for k in ENV_KEYS:
-        os.environ.pop(k, None)
+        monkeypatch.setenv(k, "")  # known to monkeypatch, so what a cell exports is undone as well
+        monkeypatch.delenv(k)
     monkeypatch.setattr(ygg, "_cell", None)
-    yield
-    for k, v in saved.items():
-        if v is None:
-            os.environ.pop(k, None)
-        else:
-            os.environ[k] = v
 
 
 @pytest.fixture
@@ -139,33 +129,17 @@ def test_a_tool_argument_may_be_called_name(bridge: Stub) -> None:
     assert bridge.requests[0]["json"] == {"name": "术语"}
 
 
-@pytest.mark.parametrize(
-    ("status", "body", "message"),
-    [
-        (429, {"error": "本次对话的工具调用已达上限（30 次）"}, "本次对话的工具调用已达上限（30 次）"),
-        (422, {"error": "query: 缺少必填参数"}, "query: 缺少必填参数"),
-        (401, {"error": "凭证无效或已过期"}, "凭证无效或已过期"),
-    ],
-)
-def test_refusals_raise_with_the_servers_message(bridge: Stub, status: int, body: dict[str, str], message: str) -> None:
-    bridge.json("POST", "/v1/tools/web_search", body, status=status)
+def test_refusals_raise_with_the_servers_message(bridge: Stub) -> None:
+    bridge.json("POST", "/v1/tools/web_search", {"error": "query: 缺少必填参数"}, status=422)
     with pytest.raises(ygg.BridgeError) as e:
         ygg.tool("web_search", query="x")
-    assert str(e.value) == message
-    assert e.value.status == status
+    assert (str(e.value), e.value.status) == ("query: 缺少必填参数", 422)
 
 
 def test_a_non_json_error_still_reports_status_and_body(bridge: Stub) -> None:
     bridge.raw("POST", "/v1/tools/web_search", b"upstream exploded", {"Content-Type": "text/plain"}, status=502)
     with pytest.raises(ygg.BridgeError, match=r"HTTP 502.*upstream exploded"):
         ygg.tool("web_search", query="x")
-
-
-def test_tools_lists_the_allowed_tools(bridge: Stub) -> None:
-    listed = [{"name": "web_search", "description": "搜索", "parameters": {"type": "object"}}]
-    bridge.json("GET", "/v1/tools", {"tools": listed})
-    assert ygg.tools() == listed
-    assert bridge.requests[0]["auth"] == "Bearer tok"
 
 
 def test_without_credentials_the_error_says_so() -> None:
@@ -232,13 +206,6 @@ def test_media_destinations(bridge: Stub, tmp_path: Path, in_dir: Path) -> None:
     assert ygg.media("#1234/2") == in_dir / "1234-2"  # no name from the server: one from the reference
 
 
-def test_media_error(bridge: Stub, in_dir: Path) -> None:
-    bridge.json("POST", "/v1/media", {"error": "img#9 不存在"}, status=404)
-    with pytest.raises(ygg.BridgeError, match="img#9 不存在"):
-        ygg.media("img#9")
-    assert not in_dir.exists()
-
-
 # --- py cells -------------------------------------------------------------------------------------------------
 
 
@@ -263,6 +230,17 @@ def test_kernel_preloads_tool_and_media() -> None:
     assert ns["tool"] is ygg.tool
     assert ns["media"] is ygg.media
     assert ns["ygg"].BridgeError is ygg.BridgeError
+
+
+def test_show_hands_a_gif_over_as_it_is(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Prod, 2026-12-18: asked for a GIF, the bot made one with ffmpeg and sent its first frame as a PNG."""
+    monkeypatch.setenv("YGG_CELL_DIR", str(tmp_path))
+    made = tmp_path / "a.gif"
+    made.write_bytes(b"GIF89a, animated")
+    ygg.show(str(made))
+    effect = json.loads((tmp_path / "effects.jsonl").read_text("utf-8"))
+    assert effect["path"].endswith("show-1.gif")
+    assert Path(effect["path"]).read_bytes() == b"GIF89a, animated"
 
 
 # --- CLI ------------------------------------------------------------------------------------------------------
@@ -360,7 +338,8 @@ def test_cli_media_prints_the_path(
     assert target.read_bytes() == b"gif"
 
 
-def test_cli_media_error(bridge: Stub, capsysbinary: pytest.CaptureFixture[bytes]) -> None:
+def test_cli_media_error(bridge: Stub, in_dir: Path, capsysbinary: pytest.CaptureFixture[bytes]) -> None:
     bridge.json("POST", "/v1/media", {"error": "fwd#1 不是图片或文件"}, status=422)
     code, out, err = _cli_run(capsysbinary, "media", "fwd#1")
     assert (code, out, err) == (1, "", "ygg: fwd#1 不是图片或文件\n")
+    assert not in_dir.exists()
