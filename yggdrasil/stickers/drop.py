@@ -4,8 +4,8 @@ A check goes on once ``min_new_messages`` messages from members came in since th
 (daily cap, gap since the last one, the chat still active), then one call to a decision model (route
 ``sticker_pick``, e.g. Jev on OpenRouter's Decisions API) with the recent chat and ``candidates`` of the collected
 stickers. It answers whether a sticker fits now (a probability, held against ``min_fit``) and which one; a final dice
-roll (``chance``) keeps the bot from replying to every lively stretch. The pick goes to a Redis list that the bot
-process sends from (the worker has no QQ connection).
+roll (``chance``) keeps the bot from replying to every lively stretch, unless the fit is above ``sure_fit``. The pick
+goes to a Redis list that the bot process sends from (the worker has no QQ connection).
 
 Candidates: the stickers whose tags are nearest to the last messages (``stickers.retrieval``); one the bot sent ``n``
 times in the past week takes part with probability ``REPEAT_PENALTY ** n``. Without sticker vectors (no embedding
@@ -230,7 +230,7 @@ async def maybe_drop(group_id: int, *, now: datetime | None = None, rng: random.
     await r.set(mark_key(group_id), recent[-1].id)
     pick = result.answers.get("pick") or {}
     picked = {f"s{c.id}": c.id for c in picks}.get(str(pick.get("choice")))
-    outcome = _judge(group_id, result.answers, picked, cfg.min_fit, cfg.chance, rng)
+    outcome = _judge(group_id, result.answers, picked, cfg.min_fit, cfg.chance, cfg.sure_fit, rng)
     confidence = pick.get("confidence")
     async with get_session() as session:
         session.add(
@@ -261,6 +261,7 @@ def _judge(
     picked: int | None,
     min_fit: float,
     chance: float,
+    sure_fit: float,
     rng: random.Random,
 ) -> Outcome:
     fit_answer, pick_answer = answers.get("fit") or {}, answers.get("pick") or {}
@@ -270,7 +271,7 @@ def _judge(
     fit = float(fit_answer["noul"])
     if fit < min_fit:
         return Outcome("unfit", fit)
-    if rng.random() >= chance:
+    if fit <= sure_fit and rng.random() >= chance:
         return Outcome("dice", fit)
     if picked is None:
         LOGGER.warning("sticker drop in {}: the model picked {}, not a candidate", group_id, pick_answer.get("choice"))

@@ -204,7 +204,7 @@ async def test_without_usable_vectors_the_candidates_are_the_weighted_sample(
 
     async def offered(minute: int) -> set[str]:
         await insert_message(GROUP, "笑死", sent_at=NOW + timedelta(minutes=minute, seconds=-30))
-        decisions.answers.append(_answers(0.9, f"s{stickers[0]}"))
+        decisions.answers.append(_answers(0.55, f"s{stickers[0]}"))  # below sure_fit: the dice (chance 0) holds it
         await drop.maybe_drop(GROUP, now=NOW + timedelta(minutes=minute))
         return set(decisions.requests[-1]["questions"]["pick"]["criteria"])
 
@@ -244,7 +244,7 @@ async def test_a_decision_waits_for_enough_new_messages_from_members(
     assert (await drop.maybe_drop(GROUP, now=NOW)).outcome == "quiet"
 
     await insert_message(GROUP, "二", sent_at=NOW - timedelta(minutes=1))
-    decisions.answers.append(_answers(0.9, f"s{stickers[0]}"))
+    decisions.answers.append(_answers(0.55, f"s{stickers[0]}"))
     assert (await drop.maybe_drop(GROUP, now=NOW)).outcome == "dice"  # decided (chance 0): no send, no gap
     assert (await drop.maybe_drop(GROUP, now=NOW + timedelta(minutes=5))).outcome == "quiet"
     assert len(decisions.requests) == 1
@@ -275,6 +275,24 @@ async def test_nothing_is_queued_when_the_model_says_no(
     assert await _queued(fake_redis) == []
     [recorded] = await _drops()  # a decision that sends nothing is still on record
     assert (recorded.outcome, recorded.sticker_id) == (outcome, None)
+
+
+@pytest.mark.db
+@pytest.mark.parametrize(("fit", "outcome"), [(0.61, "sent"), (0.6, "dice")])
+async def test_a_fit_above_sure_fit_goes_out_without_the_dice(
+    fit: float,
+    outcome: str,
+    stickers: list[int],
+    decisions: Decisions,
+    snapshot: Callable[..., Snapshot],
+    fake_redis: fakeredis.FakeAsyncRedis,
+) -> None:
+    _install(snapshot, chance=0.0)  # the dice never lets one through
+    await insert_message(GROUP, "笑死", sent_at=NOW - timedelta(minutes=1))
+    decisions.answers.append(_answers(fit, f"s{stickers[0]}"))
+
+    assert (await drop.maybe_drop(GROUP, now=NOW)).outcome == outcome
+    assert len(await _queued(fake_redis)) == (outcome == "sent")
 
 
 @pytest.mark.db
