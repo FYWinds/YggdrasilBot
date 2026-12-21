@@ -5,8 +5,8 @@ ops). Each model request carries the whole history so far (``request_context.mes
 so keeping the latest one plus its response gives the complete conversation even when the run fails or is
 cancelled later. What a request carried besides (settings, tool definitions) is kept per request. Tool executions
 are timed per call id; that also covers tools that finished after the last model request (their results never went
-back to the model). ``on_change`` is called at every step (a request sent or answered, a tool started or ended), so
-the transcript can be written while the run goes.
+back to the model). ``on_change`` is called at every step (a request sent or answered, an answer growing, a tool
+started or ended), so the transcript can be written while the run goes.
 """
 
 import asyncio
@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+import pydantic_core
 from pydantic_ai import ModelRetry, ToolReturn
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.messages import (
@@ -36,6 +37,7 @@ from pydantic_ai.messages import ThinkingPart as AiThinkingPart
 from pydantic_ai.messages import ToolCallPart as AiToolCallPart
 
 from yggdrasil.llm.errors import FALLBACK_ERRORS, describe
+from yggdrasil.llm.streaming import IN_FLIGHT, InFlight
 from yggdrasil.transcript.notes import TraceNotes
 from yggdrasil.transcript.schema import (
     Entry,
@@ -86,6 +88,9 @@ class TranscriptRecorder(AbstractCapability[Any]):
     continued_from: str | None = None
     # What the pipeline did with the model's answer instead of sending it as written: (when, what).
     remarks: list[tuple[float, str]] = field(default_factory=list)
+    cuts: dict[int, str] = field(default_factory=dict)  # why an answer was ended early, by its place in ``spans``
+    writing: InFlight | None = None  # the model request being answered right now
+    noting: list[str] = field(default_factory=list)  # what the route's earlier models fail with during it
     on_change: Callable[[], None] | None = None
 
     def _changed(self) -> None:
@@ -98,7 +103,8 @@ class TranscriptRecorder(AbstractCapability[Any]):
         sent = _sent(started, request_context)
         self.requests.append(sent)
         self._changed()
-        noting = FALLBACK_ERRORS.set(sent.fallbacks)
+        watch = self.writing = InFlight(self._changed)
+        noted = self.noting = []
         try:
             response = await handler(request_context)
         except asyncio.CancelledError:
@@ -108,11 +114,23 @@ class TranscriptRecorder(AbstractCapability[Any]):
             self._changed()
             raise
         finally:
-            FALLBACK_ERRORS.reset(noting)
+            self.writing = None
+            sent.fallbacks = list(noted)
+        if watch.cut:
+            self.cuts[len(self.spans)] = watch.cut
         self.spans.append((started, time.time()))
         self.history.append(response)
         self._changed()
         return response
+
+    async def before_model_request(self, ctx: Any, request_context: Any) -> Any:
+        # For the model classes under the request (FallbackModel, MeteredModel). Set here and not around the handler
+        # above: a streamed request is opened by the task that reads the stream, and only what this hook sets is
+        # carried over to it. Nothing resets them there, so they hold this request's own objects, which the
+        # recorder lets go of when the request ends.
+        FALLBACK_ERRORS.set(self.noting)
+        IN_FLIGHT.set(self.writing)
+        return request_context
 
     async def wrap_tool_execute(self, ctx: Any, *, call: Any, tool_def: Any, args: Any, handler: Any) -> Any:
         record = self.tools[call.tool_call_id] = ToolRecord(call.tool_name, time.time())
@@ -181,7 +199,21 @@ def _result_text(result: Any) -> str:
         return str(return_value)
 
 
-def _response(msg: ModelResponse, span: tuple[float, float] | None, notes: TraceNotes, full: bool) -> Entry:
+def _args(part: AiToolCallPart, partial: bool) -> dict[str, Any]:
+    """A tool call's arguments; of a call still being written, what can be read of them so far."""
+    if not partial or not isinstance(part.args, str):
+        return part.args_as_dict()
+    try:
+        args = pydantic_core.from_json(part.args, allow_partial="trailing-strings")
+    except ValueError:
+        return {}
+    return args if isinstance(args, dict) else {}
+
+
+def _response(
+    msg: ModelResponse, span: tuple[float, float] | None, notes: TraceNotes, full: bool, *, partial: bool = False
+) -> Entry:
+    """A model's answer; ``partial``: as far as a request that is still streaming has come."""
     parts: list[Part] = []
     for part in msg.parts:
         if isinstance(part, AiTextPart):
@@ -193,7 +225,7 @@ def _response(msg: ModelResponse, span: tuple[float, float] | None, notes: Trace
                 ThinkingPart(text=part.content[:MAX_TEXT] if full else None, chars=len(part.content), redacted=redacted)
             )
         elif isinstance(part, AiToolCallPart):
-            args = part.args_as_dict()
+            args = _args(part, partial)
             parts.append(
                 ToolCallPart(
                     id=part.tool_call_id,
@@ -215,14 +247,25 @@ def _response(msg: ModelResponse, span: tuple[float, float] | None, notes: Trace
         parts=parts,
         model=msg.model_name,
         duration_ms=_ms(*span) if span else None,
-        usage=Usage(
+        # Of an answer still being written the provider has not said yet what it cost.
+        usage=None
+        if partial
+        else Usage(
             input=usage.input_tokens,
             output=usage.output_tokens,
             cached=usage.cache_read_tokens,
             cache_write=usage.cache_write_tokens,
         ),
         finish=msg.finish_reason,
+        partial=partial or None,
     )
+
+
+def _so_far(recorder: TranscriptRecorder, notes: TraceNotes) -> Entry | None:
+    """The answer the model is writing right now, as far as it has come; None before its first part."""
+    stream = recorder.writing.response if recorder.writing else None
+    answer = stream.get() if stream is not None else None
+    return _response(answer, None, notes, notes.full, partial=True) if answer and answer.parts else None
 
 
 def _tool_entry(
@@ -302,6 +345,8 @@ def _conversation(recorder: TranscriptRecorder, notes: TraceNotes, *, live: bool
                 shown = request
             responses += 1
             out.append(_response(msg, span, notes, full))
+            if why := recorder.cuts.get(responses - 1):
+                out.append(Entry(kind="event", at=_at(span[1]) if span else None, level="warn", text=why))
             continue
         assert isinstance(msg, ModelRequest)
         if msg.instructions and msg.instructions != system:
@@ -372,6 +417,8 @@ def _conversation(recorder: TranscriptRecorder, notes: TraceNotes, *, live: bool
         out.append(entry)
     if len(recorder.requests) > responses:  # sent and not answered: still waiting, or it failed
         out += _request_entries(recorder.requests[-1], shown, answered=False)
+        if live and (so_far := _so_far(recorder, notes)) is not None:
+            out.append(so_far)
     if recorder.failure:
         when, error = recorder.failure
         text = f"模型请求失败：{error}" if full else "模型请求失败"

@@ -27,6 +27,7 @@ from yggdrasil.agent.tools import base as tool_base
 from yggdrasil.agent.tools import images as image_tools
 from yggdrasil.llm.errors import note_fallback
 from yggdrasil.llm.registry import ResolvedModel
+from yggdrasil.llm.streaming import drain_events
 from yggdrasil.media import keep_context_images, model_image
 from yggdrasil.moderation import image as image_moderation
 from yggdrasil.qq.model import QQError
@@ -315,6 +316,24 @@ async def test_an_answer_from_the_fallback_model_says_what_the_first_choice_fail
     items = entries(recorder, TraceNotes())
     assert _kinds(items) == ["user", "request", "event", "assistant"]
     assert (items[2].level, items[3].model) == ("warn", "backup")
+    assert "upstream overloaded" in (items[2].text or "")
+
+
+async def test_a_streamed_answer_from_the_fallback_model_says_it_too() -> None:
+    # Agents stream every request, and a streamed request is opened by the task that reads the stream, not the one
+    # the recorder wraps it in: the note was lost there.
+    def down(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+        raise ModelAPIError("primary", "upstream overloaded")
+
+    def up(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+        return ModelResponse(parts=[TextPart("备用模型答的")])
+
+    recorder = TranscriptRecorder()
+    model = FallbackModel(streaming_model(down), streaming_model(up), fallback_on=note_fallback)
+    await Agent(model, capabilities=[recorder]).run("在吗", event_stream_handler=drain_events)
+
+    items = entries(recorder, TraceNotes())
+    assert _kinds(items) == ["user", "request", "event", "assistant"]
     assert "upstream overloaded" in (items[2].text or "")
 
 

@@ -5610,6 +5610,17 @@
             ],
             "title": "Finish"
           },
+          "partial": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Partial"
+          },
           "error": {
             "anyOf": [
               {

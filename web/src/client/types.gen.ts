@@ -507,6 +507,10 @@ export type Entry = {
      */
     finish?: string | null;
     /**
+     * Partial
+     */
+    partial?: boolean | null;
+    /**
      * Error
      */
     error?: string | null;

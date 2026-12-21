@@ -6,7 +6,7 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
-from pydantic_ai import RunContext, Tool
+from pydantic_ai import Agent, RunContext, Tool
 from pydantic_ai.messages import ModelMessage, ModelResponse, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 from pydantic_ai.usage import UsageLimits
@@ -16,12 +16,14 @@ from tests.support.qq import FakeQQ, incoming
 from yggdrasil.agent.deps import Deps, Handles
 from yggdrasil.execution.runner import RunPorts
 from yggdrasil.llm.registry import ResolvedModel
+from yggdrasil.llm.streaming import INVISIBLE_RUN, MeteredModel, drain_events
 from yggdrasil.moderation.guard import Verdict
 from yggdrasil.pipeline import invoke, record
 from yggdrasil.qq.model import Login
 from yggdrasil.settings import Settings
 from yggdrasil.transcript.capture import TranscriptRecorder, entries
 from yggdrasil.transcript.notes import TraceNotes
+from yggdrasil.transcript.schema import TextPart
 from yggdrasil.transcript.store import LiveWriter
 from yggdrasil.triggers.index import Resolved
 
@@ -133,3 +135,52 @@ async def test_live_writes_carry_the_latest_state_and_end_with_stop() -> None:
     live.poke()
     await asyncio.sleep(0.1)
     assert written == [1, 4]
+
+
+def _never(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+    raise AssertionError("agents stream")
+
+
+async def test_the_console_shows_an_answer_while_the_model_writes_it() -> None:
+    # The prod case: one request wrote for 134 seconds and the console showed nothing but the request.
+    writing, release = asyncio.Event(), asyncio.Event()
+    changes: list[int] = []
+
+    async def stream(_messages: list[ModelMessage], _info: AgentInfo) -> AsyncIterator[str]:
+        yield "第一句，"
+        writing.set()
+        await release.wait()
+        yield "第二句。"
+
+    recorder, notes = TranscriptRecorder(on_change=lambda: changes.append(1)), TraceNotes()
+    model = MeteredModel(FunctionModel(_never, stream_function=stream), task="chat", label="test", display="test")
+    async with asyncio.timeout(5):
+        task = asyncio.create_task(Agent(model, capabilities=[recorder]).run("在吗", event_stream_handler=drain_events))
+        await writing.wait()
+        await asyncio.sleep(0.1)
+        seen = len(changes)
+        so_far = entries(recorder, notes, live=True)[-1]
+        assert (so_far.kind, so_far.partial) == ("assistant", True)
+        assert [p.text for p in so_far.parts if isinstance(p, TextPart)] == ["第一句，"]
+        # What a save that is not live holds: no half answer.
+        assert [e.kind for e in entries(recorder, notes)] == ["user", "request"]
+        release.set()
+        await task
+    done = entries(recorder, notes)[-1]
+    assert (done.kind, done.partial) == ("assistant", None)
+    assert [p.text for p in done.parts if isinstance(p, TextPart)] == ["第一句，第二句。"]
+    assert len(changes) > seen  # the rest of the answer was a change too
+
+
+async def test_an_answer_ended_for_invisible_characters_says_so_in_the_transcript() -> None:
+    async def stream(_messages: list[ModelMessage], _info: AgentInfo) -> AsyncIterator[str]:
+        yield "\u200b" * (INVISIBLE_RUN + 50)
+        raise AssertionError("the answer was ended")
+
+    recorder, notes = TranscriptRecorder(), TraceNotes()
+    model = MeteredModel(FunctionModel(_never, stream_function=stream), task="chat", label="test", display="test")
+    await Agent(model, capabilities=[recorder]).run("在吗", event_stream_handler=drain_events)
+
+    shown = entries(recorder, notes)
+    assert [e.kind for e in shown] == ["user", "request", "assistant", "event"]
+    assert "不可见字符" in (shown[-1].text or "")
