@@ -262,7 +262,7 @@ class RunExecutor:
             return RunOutcome("stopped", v_in)
 
         if blocked is not None:
-            await self.status_react(self.settings.interaction.review_emoji)
+            await self.signal(self.settings.interaction.review_emoji, "这条消息没有通过审核，没有处理。")
             if self.settings.moderation.notify_admins_on_input_block and spec.mod_text is not None:
                 cats = ",".join(blocked.categories)
                 await self.ports.notify_admins(
@@ -313,17 +313,7 @@ class RunExecutor:
         answer, and the asker hears of it when there is something to tell."""
         LOGGER.info("{} run of trigger {} stopped: {}", self.handler, self.trigger_message_id, self.watch.stopped)
         if self.watch.notice:
-            try:
-                await self.ports.say(
-                    self.qq,
-                    group_id=self.group_id,
-                    user_id=self.user_id,
-                    trigger_message_id=self.trigger_message_id,
-                    settings=self.settings,
-                    text=self.watch.notice,
-                )
-            except Exception:
-                LOGGER.exception("telling the asker that the run was stopped failed")
+            await self._tell(self.watch.notice)
         await self.finish("cancelled", self.watch.stopped, **extra)
         return "cancelled"
 
@@ -376,6 +366,28 @@ class RunExecutor:
             return False
         await self.ports.react(self.qq, self.group_id, self.trigger_message_id, emoji)
         return True
+
+    async def signal(self, emoji: str, words: str) -> None:
+        """What came of a run that sends no answer: the reaction ``emoji`` on the request in a group; in a private
+        chat, where QQ has no reactions and the run ended in nothing the asker could see, ``words``."""
+        if self.group_id is not None:
+            await self.status_react(emoji)
+        else:
+            await self._tell(words[:1500])
+
+    async def _tell(self, words: str) -> None:
+        """A line to the asker. Never raises: the outcome is recorded either way."""
+        try:
+            await self.ports.say(
+                self.qq,
+                group_id=self.group_id,
+                user_id=self.user_id,
+                trigger_message_id=self.trigger_message_id,
+                settings=self.settings,
+                text=words,
+            )
+        except Exception:
+            LOGGER.exception("telling the asker the outcome failed")
 
     async def _mark_slow(self) -> None:
         await asyncio.sleep(self.settings.interaction.slow_after_s)

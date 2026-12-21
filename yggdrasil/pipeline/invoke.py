@@ -184,9 +184,7 @@ class Invocator:
                 settings=self.settings,
                 exc=exc,
             ):
-                await reply_flow.signal(
-                    self.exec, self.settings.interaction.failure_emoji, f"出错了：{describe(exc)[:300]}"
-                )
+                await self.exec.signal(self.settings.interaction.failure_emoji, f"出错了：{describe(exc)[:300]}")
 
         async def _on_cleanup() -> None:
             if self.sandbox is not None:
@@ -257,7 +255,8 @@ class Invocator:
             resolved_model = chat_model(s.route, pinned=pinned if s.switch else None)
         except TaskNotConfigured:
             LOGGER.warning("task {} has no model route; configure it in the dashboard", s.route)
-            await self.exec.status_react(self.settings.interaction.failure_emoji)
+            await self.exec.signal(self.settings.interaction.failure_emoji, "这个功能还没有配置模型，处理不了。")
+            await self.exec.finish("failed", f"任务 {s.route} 没有配置模型路由")
             return "failed"
 
         mod_text = f"{ctx.request_text or ctx.trigger.text}\n{ctx.target.text if ctx.target is not ctx.trigger else ''}"

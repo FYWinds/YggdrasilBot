@@ -5,6 +5,7 @@ Prod, 2026-12-13: the bot told the owner of feedback F19 in private, the owner a
 quoting, and the ops agent asked what was invalid: a run in a private chat saw nothing but its own request."""
 
 from collections.abc import Callable
+from dataclasses import replace
 from types import ModuleType
 from typing import Any
 from uuid import UUID, uuid4
@@ -24,7 +25,7 @@ from yggdrasil.db.session import get_session
 from yggdrasil.delivery import private
 from yggdrasil.delivery.notify import notify_admins
 from yggdrasil.execution.runner import RunPorts
-from yggdrasil.llm.registry import ResolvedModel
+from yggdrasil.llm.registry import ResolvedModel, TaskNotConfigured
 from yggdrasil.moderation.guard import Verdict
 from yggdrasil.ops import agent as ops_agent
 from yggdrasil.pipeline import invoke
@@ -116,6 +117,7 @@ def _ports() -> RunPorts:
         progress_row=noop,
         finish_row=noop,
         save_transcript=noop,
+        save_verdict=noop,
         keep_images=noop,
     )
 
@@ -233,3 +235,25 @@ async def test_a_private_run_that_sends_no_answer_says_what_came_of_it(
     qq = _qq()
     await _chat(monkeypatch, Script(turn, turn, turn, turn), qq, "在吗", ports=_ports())
     assert told in _texts(qq)[-1]
+
+
+async def test_a_private_request_stopped_by_moderation_is_told_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def moderate(stage: str, *_a: Any, **_k: Any) -> Verdict:
+        return Verdict(stage, "Unsafe", 0.9, ["违法"], action="drop")
+
+    qq = _qq()
+    ports = replace(_ports(), moderate=moderate)
+    assert await _chat(monkeypatch, Script(ANSWER), qq, "在吗", ports=ports) == "blocked_input"
+    assert "这条消息没有通过审核，没有处理。" in _texts(qq)
+
+
+async def test_a_private_request_without_a_model_route_is_told_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    def no_route(task: str, **_: Any) -> ResolvedModel:
+        raise TaskNotConfigured(task)
+
+    monkeypatch.setattr(invoke, "chat_model", no_route)
+    qq = _qq()
+    settings = Settings.model_validate({"moderation": {"enabled": False}})
+    run = invoke.Invocator(qq, _says("在吗"), CHAT, "chat", "在吗", settings, None, "superuser", ports=_ports())
+    assert await run.run() == "failed"
+    assert _texts(qq) == ["这个功能还没有配置模型，处理不了。"]
