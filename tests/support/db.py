@@ -1,16 +1,13 @@
-"""Rows for database tests (marked ``db``; see tests/fixtures.py)."""
+"""Rows for database tests (marked ``db``; see tests/fixtures.py, which empties the tables before each)."""
 
 import math
-import uuid
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import delete
 
 from yggdrasil.db.base import EMBED_DIM, Base
-from yggdrasil.db.models import EmbedSpace, Message, Provider
+from yggdrasil.db.models import EmbedSpace, Message, Provider, Topic
 from yggdrasil.db.session import get_session
 from yggdrasil.qq.segments import text as text_seg
 from yggdrasil.runtime import EmbedSpaceInfo
@@ -47,6 +44,14 @@ async def insert_message(
         return m.id
 
 
+def topic(group_id: int, title: str, **columns: Any) -> Topic:
+    """An open topic of one message sent now, not stored yet; ``columns`` sets anything else."""
+    now = datetime.now(UTC)
+    base = {"summary": f"{title}的摘要", "start_at": now, "end_at": now}
+    base |= {"first_msg_id": 1, "last_msg_id": 1, "msg_count": 1}
+    return Topic(group_id=group_id, title=title, **(base | columns))
+
+
 async def purge_groups(*group_ids: int) -> None:
     """Delete the groups' rows from every table keyed by group."""
     async with get_session() as s:
@@ -62,20 +67,13 @@ def unit_vector(cos: float) -> list[float]:
     return vec
 
 
-@asynccontextmanager
-async def embed_space() -> AsyncIterator[EmbedSpaceInfo]:
-    """An embedding space of its own provider, both removed afterwards."""
+async def embed_space() -> EmbedSpaceInfo:
+    """Store an embedding space and its provider."""
     async with get_session() as s:
-        provider = Provider(name=f"test-embed-{uuid.uuid4().hex[:8]}", base_url="http://embed.example.com/v1")
+        provider = Provider(name="test-embed", base_url="http://embed.example.com/v1")
         s.add(provider)
         await s.flush()
         es = EmbedSpace(provider_id=provider.id, model="test-embed", dim=EMBED_DIM)
         s.add(es)
         await s.flush()
-        space = EmbedSpaceInfo(es.id, provider.id, es.model, es.dim)
-    try:
-        yield space
-    finally:
-        async with get_session() as s:
-            await s.execute(delete(EmbedSpace).where(EmbedSpace.id == space.id))
-            await s.execute(delete(Provider).where(Provider.id == space.provider_id))
+        return EmbedSpaceInfo(es.id, provider.id, es.model, es.dim)

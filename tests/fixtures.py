@@ -2,7 +2,7 @@
 
 Database: tests marked ``db`` run only with ``YGG_TEST_DB=1``, against the throwaway database the ``POSTGRES_*``
 variables name, which must then be reachable; without it they skip. Any other test that reaches the database fails.
-Under pytest-xdist every worker runs against its own copy of that database, so tests running at once share no rows.
+Every table is emptied before each of them. Under pytest-xdist every worker runs against its own copy of that database.
 
 Redis: every ``kv.redis_client()`` is one in-process fake, emptied before each test; no test reaches a server.
 
@@ -24,6 +24,7 @@ from tests.support.db import embed_space, unit_vector
 from yggdrasil import kv, media, runtime
 from yggdrasil.config import APP_CONFIG, DB_CONFIG, DbConfig
 from yggdrasil.db import session
+from yggdrasil.db.base import Base
 from yggdrasil.delivery import send
 from yggdrasil.ingest.writer import WRITER, IncomingMessage
 from yggdrasil.llm import registry
@@ -41,7 +42,7 @@ _reached_db = pytest.StashKey[bool]()
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     if TEST_DB:
         return
-    skip = pytest.mark.skip(reason="needs the test database: set YGG_TEST_DB=1 and POSTGRES_* (its rows get deleted)")
+    skip = pytest.mark.skip(reason="needs the test database: set YGG_TEST_DB=1 and POSTGRES_* (its tables get emptied)")
     for item in items:
         if item.get_closest_marker("db"):
             item.add_marker(skip)
@@ -140,11 +141,22 @@ async def _db_engine() -> AsyncIterator[None]:
                 await _maintenance(f'DROP DATABASE "{config.database}" WITH (FORCE)')
 
 
+@pytest.fixture
+async def _empty_database(_db_engine: None) -> None:
+    """Every table empty, but for the row that marks a test database. Before a test, not after: a run that was killed
+    leaves its rows, and the next one hands out the same group ids."""
+    keep = f" WHERE key <> '{TEST_DB_MARKER}'"
+    tables = [t.name for t in reversed(Base.metadata.sorted_tables)]  # what refers to a table goes before it
+    deletes = "".join(f'DELETE FROM "{t}"{keep if t == "settings" else ""}; ' for t in tables)
+    async with session.get_session() as s:
+        await s.execute(text(f"DO $$ BEGIN {deletes}END $$"))  # one round trip
+
+
 @pytest.fixture(autouse=True)
 def _database(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
-    """``db`` tests get the test database; any other test that reaches it fails."""
+    """``db`` tests get the test database, empty; any other test that reaches it fails."""
     if request.node.get_closest_marker("db"):
-        request.getfixturevalue("_db_engine")
+        request.getfixturevalue("_empty_database")
         return
 
     def refuse(**_: Any) -> NoReturn:
@@ -229,16 +241,14 @@ def kept_pictures(monkeypatch: pytest.MonkeyPatch) -> dict[str, bytes]:
 
 
 @pytest.fixture
-async def search_space(
-    snapshot: Callable[..., runtime.Snapshot], monkeypatch: pytest.MonkeyPatch
-) -> AsyncIterator[int]:
+async def search_space(snapshot: Callable[..., runtime.Snapshot], monkeypatch: pytest.MonkeyPatch) -> int:
     """The active embedding space (its id). Every query embeds to the first axis, so a stored vector's cosine to any
     query is its first coordinate (``unit_vector``)."""
 
     async def embed(texts: list[str], **_: Any) -> list[list[float]]:
         return [unit_vector(1.0) for _ in texts]
 
-    async with embed_space() as space:
-        snapshot(embed_space=space)
-        monkeypatch.setattr(registry, "embed", embed)
-        yield space.id
+    space = await embed_space()
+    snapshot(embed_space=space)
+    monkeypatch.setattr(registry, "embed", embed)
+    return space.id
