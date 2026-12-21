@@ -15,11 +15,11 @@ from sqlalchemy import delete, select
 from tests.support.groups import fresh_group
 from tests.support.plugin import load_plugin
 from tests.support.qq import FakeQQ, incoming
-from yggdrasil.agent.deps import Handles
+from yggdrasil.agent.deps import Deps, Handles, OpsState
 from yggdrasil.db.models import Ban, ConfigAudit
 from yggdrasil.db.session import get_session
 from yggdrasil.ingest.writer import IncomingMessage
-from yggdrasil.ops.tools import OpsDeps, ban_user, unban_user
+from yggdrasil.ops.tools import ban_user, unban_user
 from yggdrasil.qq.client import QQ
 from yggdrasil.qq.model import Incoming, QQError
 from yggdrasil.runtime import GroupInfo, Snapshot, TriggerRule
@@ -105,8 +105,8 @@ async def test_in_a_private_chat_a_banned_member_is_ignored_without_a_reaction(
     assert qq.called("react") == []  # QQ has no reactions in private chats
 
 
-def _ctx() -> RunContext[OpsDeps]:
-    deps = OpsDeps(cast(QQ, None), None, OPERATOR, Settings(), Handles(), "ops")
+def _ctx() -> RunContext[Deps]:
+    deps = Deps(cast(QQ, None), None, OPERATOR, Settings(), Handles(), "ops", ops=OpsState())
     return RunContext(deps=deps, model=TestModel(), usage=RunUsage())
 
 

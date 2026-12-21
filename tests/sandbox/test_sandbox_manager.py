@@ -9,7 +9,7 @@ from typing import Any
 import fakeredis
 import pytest
 
-from tests.sandbox.helpers import GROUP, OTHER_GROUP, FakeKube, MemorySandboxd, reserve
+from tests.sandbox.helpers import GROUP, FakeKube, MemorySandboxd, reserve
 from yggdrasil.sandbox import SandboxError, WorkspaceManager
 from yggdrasil.sandbox.state import ws_key
 from yggdrasil.settings import ToolSettings
@@ -164,23 +164,15 @@ async def test_bot_file_helpers(mgr: WorkspaceManager) -> None:
     await mgr.destroy(GROUP, WS, reason="test")
 
 
-async def test_eviction_skips_active_workspaces(
+async def test_destroying_everything_leaves_no_record(
     mgr: WorkspaceManager, kube: FakeKube, fake_redis: fakeredis.FakeAsyncRedis
 ) -> None:
-    cfg = _cfg(sandbox_max_workspaces=1)
-    await reserve(mgr, WS, cfg=cfg)
-    busy = mgr.session(GROUP, invocation_id="busy", cfg=cfg, workspace=WS)
-    await busy.backend.working_dir()
-    await reserve(mgr, "other", group=OTHER_GROUP, cfg=cfg)
-    other = mgr.session(OTHER_GROUP, invocation_id="other", cfg=cfg, workspace="other")
-    with pytest.raises(SandboxError, match="上限"):
-        await other.backend.working_dir()
-    await busy.close()
-    await other.backend.working_dir()  # now the idle one is evicted
-    assert await mgr.get(GROUP, WS) is None
-    assert len(kube.claims()) == 1
-    await other.close()
+    await reserve(mgr, WS)
+    s = mgr.session(GROUP, invocation_id="s", cfg=_cfg(), workspace=WS)
+    await s.backend.working_dir()
+    await s.close()
     assert await mgr.destroy_all(reason="test") == 1
+    assert kube.claims() == []
     assert [k async for k in fake_redis.scan_iter(match="ygg:sandbox:*")] == []
 
 

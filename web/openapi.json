@@ -1316,7 +1316,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/yggdrasil__admin__groups__GroupIn"
+                "$ref": "#/components/schemas/GroupIn"
               }
             }
           }
@@ -3016,7 +3016,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/yggdrasil__admin__memory__GroupIn"
+                "$ref": "#/components/schemas/GroupRef"
               }
             }
           },
@@ -3059,7 +3059,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/yggdrasil__admin__memory__GroupIn"
+                "$ref": "#/components/schemas/GroupRef"
               }
             }
           },
@@ -6506,6 +6506,35 @@
         ],
         "title": "GroupCount"
       },
+      "GroupIn": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "default": ""
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": false
+          },
+          "settings": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settings",
+            "description": "省略则保留原有覆盖"
+          }
+        },
+        "type": "object",
+        "title": "GroupIn"
+      },
       "GroupOut": {
         "properties": {
           "group_id": {
@@ -6559,6 +6588,19 @@
           "updated_at"
         ],
         "title": "GroupOut"
+      },
+      "GroupRef": {
+        "properties": {
+          "group_id": {
+            "type": "integer",
+            "title": "Group Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "group_id"
+        ],
+        "title": "GroupRef"
       },
       "HTTPValidationError": {
         "properties": {
@@ -11184,48 +11226,6 @@
           "jobs"
         ],
         "title": "WorkspaceOut"
-      },
-      "yggdrasil__admin__groups__GroupIn": {
-        "properties": {
-          "name": {
-            "type": "string",
-            "title": "Name",
-            "default": ""
-          },
-          "enabled": {
-            "type": "boolean",
-            "title": "Enabled",
-            "default": false
-          },
-          "settings": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Settings",
-            "description": "省略则保留原有覆盖"
-          }
-        },
-        "type": "object",
-        "title": "GroupIn"
-      },
-      "yggdrasil__admin__memory__GroupIn": {
-        "properties": {
-          "group_id": {
-            "type": "integer",
-            "title": "Group Id"
-          }
-        },
-        "type": "object",
-        "required": [
-          "group_id"
-        ],
-        "title": "GroupIn"
       }
     }
   }

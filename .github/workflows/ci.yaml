@@ -99,7 +99,7 @@ jobs:
           # vX.Y.Z is what argocd-image-updater deploys; sha-* and main are for manual pins.
           tags: |
             type=semver,pattern=v{{version}}
-            type=sha,prefix=sha-
+            type=sha,prefix=sha-,enable={{is_default_branch}}
             type=raw,value=main,enable={{is_default_branch}}
       - name: Build and push
         uses: docker/build-push-action@v6

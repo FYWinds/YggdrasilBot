@@ -20,7 +20,6 @@ from yggdrasil.runtime import SearchProviderInfo
 from yggdrasil.tools.errors import ToolError
 
 WEB_KINDS = ("searxng", "exa", "deepseek")
-KINDS = (*WEB_KINDS, "x", "grok")
 DEFAULT_BASE_URLS = {
     "exa": "https://api.exa.ai",
     "deepseek": "https://api.deepseek.com",

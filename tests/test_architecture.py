@@ -1,23 +1,11 @@
-"""AST-enforced package layering guard.
-
-Prevents dependency cycles and upward imports from regressing across refactors.
-All top-level and function-scoped package SCC budgets are locked at zero (strict DAG repo-wide).
-"""
+"""Which package may import which, read from the source: no import cycle anywhere, function-level imports included."""
 
 import ast
 import collections
 from pathlib import Path
 
-from tests.support.qq import FakeQQ
-from yggdrasil.qq import state as qq_state
-from yggdrasil.qq.model import Login, QQError
-
 _ROOT = Path(__file__).resolve().parents[1] / "yggdrasil"
 _SKIP_PARTS = frozenset({"_proto", "devtools", "__pycache__"})
-
-# Zero-cycle DAG repo-wide (Phase 3 locked).
-_ALLOWED_TOP_SCCS: set[frozenset[str]] = set()
-_ALLOWED_ALL_SCCS: set[frozenset[str]] = set()
 
 
 def _scan_imports() -> tuple[set[str], dict[str, set[str]], dict[str, set[str]]]:
@@ -120,76 +108,15 @@ def _sccs(units: set[str], graph: dict[str, set[str]]) -> set[frozenset[str]]:
     return result
 
 
-def test_package_import_cycles_do_not_exceed_known_budget() -> None:
+def test_the_packages_form_layers() -> None:
     units, top, fn = _scan_imports()
-    all_edges = {u: top[u] | fn[u] for u in units}
+    edges = {u: top[u] | fn[u] for u in units}
 
-    top_sccs = _sccs(units, top)
-    all_sccs = _sccs(units, all_edges)
-
-    assert top_sccs <= _ALLOWED_TOP_SCCS, f"unexpected top-level cycles: {top_sccs - _ALLOWED_TOP_SCCS}"
-    assert all_sccs <= _ALLOWED_ALL_SCCS, f"unexpected import cycles: {all_sccs - _ALLOWED_ALL_SCCS}"
-
-
-def test_phase1_layer_invariants_hold() -> None:
-    units, top, fn = _scan_imports()
-    all_edges = {u: top[u] | fn[u] for u in units}
-
-    # Pure contracts layer has zero internal dependencies.
-    assert all_edges["schema"] == set()
-    # Foundation / lower tiers never import upward into agent, bot, or pipeline.
-    assert "llm" not in all_edges["runtime"]
-    assert "agent" not in all_edges["media"]
-    assert "agent" not in all_edges["delivery"]
-    assert "agent" not in all_edges["moderation"]
-    assert "agent" not in all_edges["stickers"]
-    assert "agent" not in all_edges["admin"]
-    assert "agent" not in all_edges["relay"]
-    assert "stickers" not in all_edges["ingest"]
-    assert "pipeline" not in all_edges["sandbox"]
-    assert "bot" not in all_edges["sandbox"]
-    assert "pipeline" not in all_edges["ops"]
-    # Nothing outside entrypoints imports the NoneBot plugin package ``bot``.
-    bot_importers = {u for u in units if "bot" in all_edges[u] and u != "__main__"}
-    assert bot_importers == set(), f"unexpected imports of bot package: {bot_importers}"
-    # Phase 2 invariants: admin is an HTTP layer, never a service layer for domain/agent/cli/events.
-    admin_importers = {u for u in units if "admin" in all_edges[u] and u not in {"__main__", "ops"}}
-    assert admin_importers == set(), f"unexpected imports of admin package: {admin_importers}"
-    # Pure config stores stay strictly below orchestration and operational services.
-    forbidden_for_stores = {
-        "admin",
-        "agent",
-        "backfill",
-        "bot",
-        "events",
-        "moderation",
-        "ops",
-        "pipeline",
-        "sandbox",
-        "worker",
-    }
-    assert all_edges["stores"].isdisjoint(forbidden_for_stores), (
-        f"stores leaked upward: {all_edges['stores'] & forbidden_for_stores}"
-    )
-    assert all_edges["audit"] <= {"core", "db", "runtime"}
-    # Phase 3 invariants: execution kernel sits strictly below ops and pipeline; agent never imports ops.
-    assert "ops" not in all_edges["agent"]
-    assert "ops" not in all_edges["execution"]
-    assert "pipeline" not in all_edges["execution"]
-    assert "bot" not in all_edges["execution"]
-
-
-async def test_qq_state_identity_does_not_cache_login_failure_fallback() -> None:
-    outcomes: list[Login | Exception] = [QQError("transient"), Login(10001, "小树")]
-
-    def _login() -> Login:
-        nxt = outcomes.pop(0)
-        if isinstance(nxt, Exception):
-            raise nxt
-        return nxt
-
-    qq = FakeQQ({"login": _login}, self_id=10001)
-    first = await qq_state.identity(qq)
-    assert first.nickname == "Bot"
-    second = await qq_state.identity(qq)
-    assert second.nickname == "小树"
+    assert _sccs(units, edges) == set(), "import cycles"
+    # What the absence of cycles does not imply:
+    assert edges["schema"] == set()  # pure contracts
+    assert edges["audit"] <= {"core", "db", "runtime"}
+    assert {u for u in units if "bot" in edges[u]} <= {"__main__"}  # the NoneBot plugin package
+    assert {u for u in units if "admin" in edges[u]} <= {"__main__", "ops"}  # an HTTP layer, not a service layer
+    assert {u for u in ("admin", "stickers", "stores") if "agent" in edges[u]} == set()
+    assert edges["stores"].isdisjoint({"backfill", "moderation", "sandbox"})

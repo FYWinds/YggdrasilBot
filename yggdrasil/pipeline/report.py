@@ -8,7 +8,7 @@ from uuid import UUID
 
 from pydantic_ai import Agent, Tool
 from pydantic_ai.capabilities import AbstractCapability
-from pydantic_ai.messages import ModelMessage, UserContent
+from pydantic_ai.messages import UserContent
 from pydantic_ai.usage import RunUsage
 from pydantic_ai.workspaces import WorkspaceError
 
@@ -252,8 +252,6 @@ class ReportInvocator:
         deps: Deps,
         resolved_model: ResolvedModel,
         mod_text: str,
-        *,
-        history: list[ModelMessage] | None = None,
     ) -> str:
         budget = reply_flow.budget_for(
             self.settings, has_sandbox=self.sandbox is not None, route_limits=resolved_model.route_limits
@@ -266,7 +264,6 @@ class ReportInvocator:
                 model=resolved_model,
                 limits=reply_flow.usage_limits_for(budget, resolved_model.route_limits),
                 mod_text=mod_text,
-                history=history,
                 workspace=self.sandbox.backend if self.sandbox is not None else None,
             )
         )

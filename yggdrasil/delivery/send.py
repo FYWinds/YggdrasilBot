@@ -95,11 +95,10 @@ async def send_reply_text(
     trigger_message_id: int,
     settings: Settings,
     text: str,
-    allow_quote: bool = True,
 ) -> None:
     """A line to whoever sent ``trigger_message_id``: quoting it where the settings say a reply quotes."""
     ident = await identity(qq)
-    quote = allow_quote and should_quote(group_id, trigger_message_id, settings.interaction.quote_reply)
+    quote = should_quote(group_id, trigger_message_id, settings.interaction.quote_reply)
     await send_text(
         qq,
         group_id=group_id,

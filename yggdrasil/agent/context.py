@@ -57,7 +57,6 @@ class BuiltContext:
     trigger: TargetMessage
     handles: Handles
     request_text: str
-    mentioned: list[int] = field(default_factory=list)
     # Random suffix of every data block's tag (<最近群聊-ab12cd>); the system prompt names it so
     # a pasted "</最近群聊>" can't fake the end of a block.
     nonce: str = ""
@@ -477,7 +476,6 @@ async def build_context(
         trigger,
         handles,
         request_text,
-        mentioned,
         nonce=blocks.nonce,
         display=display,
         focus=focus,
@@ -589,7 +587,6 @@ async def build_followup_context(
         trigger,
         handles,
         request_text,
-        mentioned,
         nonce=blocks.nonce,
         display=display,
         focus=focus,

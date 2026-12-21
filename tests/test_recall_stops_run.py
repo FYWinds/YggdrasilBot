@@ -15,11 +15,11 @@ from pydantic_ai.usage import UsageLimits
 from tests.support.groups import fresh_group
 from tests.support.qq import FakeQQ, incoming
 from yggdrasil.agent.deps import Deps, Handles
-from yggdrasil.execution import runner
+from yggdrasil.execution import recalls, runner
 from yggdrasil.execution.runner import RunPorts
 from yggdrasil.llm.registry import ResolvedModel
 from yggdrasil.moderation.guard import Verdict
-from yggdrasil.pipeline import invoke, recalls
+from yggdrasil.pipeline import invoke
 from yggdrasil.qq.model import Login
 from yggdrasil.schema import BotReply
 from yggdrasil.settings import Settings

@@ -142,7 +142,7 @@ class FakeOps(JobOps):
 
     async def output(self, path: str, *, head: int, tail: int) -> Output:
         data = self.pod.files.get(path, b"")
-        return Output(text=data.decode(), size=len(data), truncated=False)
+        return Output(text=data.decode(), size=len(data))
 
     async def tail_text(self, path: str, chars: int) -> str:
         directory = path.rsplit("/", 1)[0]
@@ -681,10 +681,7 @@ async def test_agent_job_cancel_revokes_the_token(
 ) -> None:
     pod.mode = "hang"
     job = await runner.start_agent(REQ, FakeBackend(pod), workspace=WS, task="一直做", title="无尽")
-    async with asyncio.timeout(10):
-        while json.loads((await runner.get(job.id)).driver)["phase"] != "prompting":  # pyright: ignore[reportOptionalMemberAccess]
-            await runner.tick(wait=True)
-            await asyncio.sleep(0.01)
+    await _in_phase(runner, job.id, "prompting")
     await runner.cancel(job.id, by="admin:ops@example.com")
     done = await _until(runner, job.id)
     assert done.status == "cancelled"
@@ -694,9 +691,9 @@ async def test_agent_job_cancel_revokes_the_token(
     assert not pod.rpcs[job.dir].running
 
 
-async def _prompting(runner: JobRunner, job_id: str) -> None:
+async def _in_phase(runner: JobRunner, job_id: str, phase: str) -> None:
     async with asyncio.timeout(10):
-        while json.loads((await runner.get(job_id)).driver)["phase"] != "prompting":  # pyright: ignore[reportOptionalMemberAccess]
+        while json.loads((await runner.get(job_id)).driver)["phase"] != phase:  # pyright: ignore[reportOptionalMemberAccess]
             await runner.tick(wait=True)
             await asyncio.sleep(0.01)
 
@@ -707,7 +704,7 @@ async def test_an_agent_at_its_deadline_stops_and_summarizes(
     pod.mode = "hang"
     job = await runner.start_agent(REQ, FakeBackend(pod), workspace=WS, task="一直做", title="无尽")
     assert job.deadline - job.created_at == 10 * 60
-    await _prompting(runner, job.id)
+    await _in_phase(runner, job.id, "prompting")
     clock.offset += 10 * 60
     done = await _until(runner, job.id)
     # The task is replaced by "stop and summarize" (not cut off): the result is that summary.
@@ -724,12 +721,9 @@ async def test_a_summary_that_overruns_is_stopped(
 ) -> None:
     pod.mode = "stubborn"
     job = await runner.start_agent(REQ, FakeBackend(pod), workspace=WS, task="一直做", title="无尽")
-    await _prompting(runner, job.id)
+    await _in_phase(runner, job.id, "prompting")
     clock.offset += 10 * 60
-    async with asyncio.timeout(10):
-        while json.loads((await runner.get(job.id)).driver)["phase"] != "wrapping":  # pyright: ignore[reportOptionalMemberAccess]
-            await runner.tick(wait=True)
-            await asyncio.sleep(0.01)
+    await _in_phase(runner, job.id, "wrapping")
     assert (await runner.get(job.id)).status == "running"  # pyright: ignore[reportOptionalMemberAccess]
     clock.offset += WRAP_UP_S
     done = await _until(runner, job.id)

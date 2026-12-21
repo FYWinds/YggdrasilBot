@@ -254,8 +254,8 @@ class _GuardedBackend(httpcore.AsyncNetworkBackend):
 class GuardedTransport(httpx.AsyncHTTPTransport):
     """httpx transport that vets every request URL and pins vetted IPs at connect time."""
 
-    def __init__(self, *, limits: httpx.Limits | None = None) -> None:
-        limits = limits or httpx.Limits(max_connections=20, max_keepalive_connections=5)
+    def __init__(self) -> None:
+        limits = httpx.Limits(max_connections=20, max_keepalive_connections=5)
         super().__init__(trust_env=False, limits=limits)
         # httpx does not expose ``network_backend``; swap the pool it built for an equivalent guarded one.
         self._pool = httpcore.AsyncConnectionPool(
@@ -271,13 +271,11 @@ class GuardedTransport(httpx.AsyncHTTPTransport):
         return await super().handle_async_request(request)
 
 
-def guarded_client(
-    *, timeout: float = 20, headers: dict[str, str] | None = None, follow_redirects: bool = True
-) -> httpx.AsyncClient:
+def guarded_client(*, timeout: float = 20, headers: dict[str, str] | None = None) -> httpx.AsyncClient:
     """AsyncClient for untrusted URLs: every hop is SSRF-checked, at most :data:`MAX_REDIRECTS` redirects."""
     return httpx.AsyncClient(
         transport=GuardedTransport(),
-        follow_redirects=follow_redirects,
+        follow_redirects=True,
         max_redirects=MAX_REDIRECTS,
         timeout=timeout,
         headers=headers,

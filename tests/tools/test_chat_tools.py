@@ -25,8 +25,8 @@ from yggdrasil.agent.tools.web import read_url
 from yggdrasil.db.models import GlossaryTerm, MemoryVector, MessageChunk, Topic, TranscriptBlob
 from yggdrasil.db.session import get_session
 from yggdrasil.delivery.forward import send_forward
+from yggdrasil.execution.record import Meta
 from yggdrasil.ingest.writer import IncomingMessage
-from yggdrasil.pipeline.record import Meta
 from yggdrasil.qq.model import Sent
 from yggdrasil.qq.segments import mention as mention_seg
 from yggdrasil.qq.segments import text as text_seg

@@ -884,6 +884,28 @@ export type GroupCount = {
 };
 
 /**
+ * GroupIn
+ */
+export type GroupIn = {
+    /**
+     * Name
+     */
+    name?: string;
+    /**
+     * Enabled
+     */
+    enabled?: boolean;
+    /**
+     * Settings
+     *
+     * 省略则保留原有覆盖
+     */
+    settings?: {
+        [key: string]: unknown;
+    } | null;
+};
+
+/**
  * GroupOut
  */
 export type GroupOut = {
@@ -917,6 +939,16 @@ export type GroupOut = {
      * Updated At
      */
     updated_at: string;
+};
+
+/**
+ * GroupRef
+ */
+export type GroupRef = {
+    /**
+     * Group Id
+     */
+    group_id: number;
 };
 
 /**
@@ -3762,38 +3794,6 @@ export type WorkspaceOut = {
     jobs: Array<string>;
 };
 
-/**
- * GroupIn
- */
-export type YggdrasilAdminGroupsGroupIn = {
-    /**
-     * Name
-     */
-    name?: string;
-    /**
-     * Enabled
-     */
-    enabled?: boolean;
-    /**
-     * Settings
-     *
-     * 省略则保留原有覆盖
-     */
-    settings?: {
-        [key: string]: unknown;
-    } | null;
-};
-
-/**
- * GroupIn
- */
-export type YggdrasilAdminMemoryGroupIn = {
-    /**
-     * Group Id
-     */
-    group_id: number;
-};
-
 export type GetMeData = {
     body?: never;
     path?: never;
@@ -4687,7 +4687,7 @@ export type DeleteGroupResponses = {
 export type DeleteGroupResponse = DeleteGroupResponses[keyof DeleteGroupResponses];
 
 export type UpsertGroupData = {
-    body: YggdrasilAdminGroupsGroupIn;
+    body: GroupIn;
     path: {
         /**
          * Group Id
@@ -5601,7 +5601,7 @@ export type CloseTopicResponses = {
 export type CloseTopicResponse = CloseTopicResponses[keyof CloseTopicResponses];
 
 export type ArchiveSmallTopicsData = {
-    body: YggdrasilAdminMemoryGroupIn;
+    body: GroupRef;
     path?: never;
     query?: never;
     url: '/memory/topics/archive-small';
@@ -5626,7 +5626,7 @@ export type ArchiveSmallTopicsResponses = {
 export type ArchiveSmallTopicsResponse = ArchiveSmallTopicsResponses[keyof ArchiveSmallTopicsResponses];
 
 export type CloseOpenTopicsData = {
-    body: YggdrasilAdminMemoryGroupIn;
+    body: GroupRef;
     path?: never;
     query?: never;
     url: '/memory/topics/close-open';

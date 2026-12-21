@@ -18,13 +18,14 @@ from yggdrasil.agent.tools import sandbox as sandbox_tools
 from yggdrasil.core.log import LOGGER
 from yggdrasil.core.metrics import INVOCATIONS
 from yggdrasil.delivery.send import react
+from yggdrasil.execution import recalls, record
 from yggdrasil.execution.runner import RunExecutor, RunPorts, RunSpec
 from yggdrasil.llm.errors import describe
 from yggdrasil.llm.registry import Pinned, ResolvedModel, TaskNotConfigured, chat_model, pins
 from yggdrasil.media import inline_images
 from yggdrasil.moderation.guard import moderate
 from yggdrasil.ops import skill as ops_skill
-from yggdrasil.pipeline import plan, ratelimit, recalls, record, repeats
+from yggdrasil.pipeline import plan, ratelimit, repeats
 from yggdrasil.pipeline import reply as reply_flow
 from yggdrasil.pipeline import session as sessions
 from yggdrasil.pipeline.prompt import instructions, now_text, switch_note, workspace_rules
@@ -130,7 +131,6 @@ class Invocator:
         self.group_id = group_id
         self.user_id = incoming.user_id
         self.trigger_message_id = incoming.message_id
-        self.rule_id = resolved.rule_id
         self.role: Role = role
         self.reply_qq_message_id: int | None = None
         self.deps: Deps | None = None
@@ -152,10 +152,6 @@ class Invocator:
     def invocation_id(self) -> UUID | None:
         return self.exec.invocation_id
 
-    @invocation_id.setter
-    def invocation_id(self, value: UUID | None) -> None:
-        self.exec.invocation_id = value
-
     @property
     def meta(self) -> record.Meta:
         return self.exec.meta
@@ -167,10 +163,6 @@ class Invocator:
     @property
     def notes(self) -> TraceNotes:
         return self.exec.notes
-
-    @property
-    def watch(self) -> recalls.Watch:
-        return self.exec.watch
 
     async def run(self) -> str:
         """Run, record and return the status (``failed`` when it raised)."""

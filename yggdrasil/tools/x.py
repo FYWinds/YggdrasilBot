@@ -22,7 +22,6 @@ from yggdrasil.tools.errors import ToolError
 from yggdrasil.tools.search import reserve_quota
 
 KIND = "x"
-DEFAULT_BASE_URL = "https://api.x.com"
 FX_API = "https://api.fxtwitter.com"
 # FxTwitter sits behind Cloudflare, which challenges httpx's default UA but serves a bot that names itself.
 USER_AGENT = "yggdrasil-bot/0.1 (+https://github.com/FYWinds/YggdrasilBot)"

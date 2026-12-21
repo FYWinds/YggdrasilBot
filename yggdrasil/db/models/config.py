@@ -44,7 +44,7 @@ class SearchProvider(Base, TimestampMixin):
 
     id: Mapped[int] = mapped_column(Identity(), primary_key=True)
     name: Mapped[str] = mapped_column(Text, unique=True)
-    kind: Mapped[str] = mapped_column(Text)  # yggdrasil.tools.search.KINDS
+    kind: Mapped[str] = mapped_column(Text)  # yggdrasil.admin.search_providers.SearchKind
     base_url: Mapped[str] = mapped_column(Text)
     api_key_enc: Mapped[bytes | None] = mapped_column(LargeBinary)
     enabled: Mapped[bool] = mapped_column(default=True)

@@ -434,20 +434,6 @@ async def _media(ctx: RunContext[Deps], ref: str) -> Media:
     return Media(blob, name, kind)
 
 
-class _BridgeAdapter:
-    def tool_specs(self, grant: Grant) -> list[dict[str, Any]]:
-        return tool_specs(grant)
-
-    async def call_tool(self, grant: Grant, name: str, args: object) -> str:
-        return await call_tool(grant, name, args)
-
-    async def fetch_media(self, grant: Grant, ref: object) -> Media:
-        return await fetch_media(grant, ref)
-
-
 def register_bridge() -> None:
-    """Attach this module's tool bridge implementation to ``yggdrasil.relay.bridge``."""
-    relay_bridge.register(_BridgeAdapter())
-
-
-register_bridge()
+    """Let the relay's bridge routes run the bot's tools."""
+    relay_bridge.register(relay_bridge.ToolBridge(tool_specs, call_tool, fetch_media))

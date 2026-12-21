@@ -19,7 +19,6 @@ from yggdrasil.runtime import SearchProviderInfo
 from yggdrasil.tools.errors import ToolError
 
 KIND = "grok"
-DEFAULT_BASE_URL = "https://api.x.ai"
 DEFAULT_MODEL = "grok-4.7"
 # grok-4.7 defaults to "high" (no "none"): 85–134 s per search in the 2026-11 trial, "low" 17–35 s at about half the
 # cost with comparable answers. Provider param ``reasoning_effort`` overrides it.

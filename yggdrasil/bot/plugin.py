@@ -22,9 +22,10 @@ from yggdrasil.core.log import LOGGER
 from yggdrasil.core.metrics import INVOCATIONS, TRIGGERS_MATCHED
 from yggdrasil.delivery import private
 from yggdrasil.delivery.send import react
+from yggdrasil.execution import recalls
 from yggdrasil.ingest.normalize import normalize
 from yggdrasil.ingest.writer import WRITER, IncomingMessage
-from yggdrasil.pipeline import ratelimit, recalls
+from yggdrasil.pipeline import ratelimit
 from yggdrasil.qq import state as bot_state
 from yggdrasil.qq.client import QQ, client
 from yggdrasil.qq.model import Incoming
@@ -277,7 +278,7 @@ async def _ops(qq: QQ, incoming: Incoming, resolved: Resolved) -> None:
         await run_ops(qq, incoming, resolved.args)
 
 
-# What a trigger rule's ``handler`` names (the console offers ``admin.triggers.HANDLERS``).
+# What a trigger rule's ``handler`` names (described for the console in ``stores.triggers.HANDLERS``).
 HANDLERS: dict[str, Callable[[QQ, Incoming, Resolved], Coroutine[Any, Any, None]]] = {
     "tldr": _tldr,
     "chat": _chat,

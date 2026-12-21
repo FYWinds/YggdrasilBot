@@ -14,11 +14,12 @@ from pydantic_ai.usage import UsageLimits
 from tests.support.groups import fresh_group
 from tests.support.qq import FakeQQ, incoming
 from yggdrasil.agent.deps import Deps, Handles
+from yggdrasil.execution import record
 from yggdrasil.execution.runner import RunPorts
 from yggdrasil.llm.registry import ResolvedModel
 from yggdrasil.llm.streaming import INVISIBLE_RUN, MeteredModel, drain_events
 from yggdrasil.moderation.guard import Verdict
-from yggdrasil.pipeline import invoke, record
+from yggdrasil.pipeline import invoke
 from yggdrasil.qq.model import Login
 from yggdrasil.settings import Settings
 from yggdrasil.transcript.capture import UNFINISHED, TranscriptRecorder, entries
@@ -87,7 +88,7 @@ async def test_the_console_follows_a_run_that_waits_on_a_tool(monkeypatch: pytes
     qq = FakeQQ({"login": Login(SELF, "Yggdrasil")}, self_id=SELF)
     m = incoming("问个问题", group_id=GROUP, user_id=ALICE, self_id=SELF, message_id=7, to_me=True)
     inv = invoke.Invocator(qq, m, CHAT, "chat", "", settings, GROUP, ports=ports)
-    inv.invocation_id = uuid4()
+    inv.exec.invocation_id = uuid4()
     model = FunctionModel(never, stream_function=stream)
     resolved = ResolvedModel("chat", model, {}, UsageLimits(), "test")
 

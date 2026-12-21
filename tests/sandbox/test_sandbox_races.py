@@ -692,7 +692,7 @@ async def test_eviction_skips_a_workspace_whose_pod_is_being_created(
     await mgr._retire(m, reason="test")  # pyright: ignore[reportPrivateUsage]
     pending = await mgr.records.load(GROUP, WS)
     assert pending is not None
-    created = await mgr._create(pending, cfg)  # pyright: ignore[reportPrivateUsage]
+    created = await mgr._create(pending, cfg, lease_id="r1")  # pyright: ignore[reportPrivateUsage]
     assert created.active == 1
     assert await _active(fake_redis) == 1  # set with the claim, no separate increment
 

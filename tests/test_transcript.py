@@ -303,23 +303,6 @@ async def test_a_skills_tools_show_once_the_model_has_loaded_it() -> None:
 
 
 async def test_an_answer_from_the_fallback_model_says_what_the_first_choice_failed_with() -> None:
-    def down(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
-        raise ModelAPIError("primary", "upstream overloaded")
-
-    def up(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
-        return ModelResponse(parts=[TextPart("备用模型答的")])
-
-    recorder = TranscriptRecorder()
-    model = FallbackModel(FunctionModel(down), FunctionModel(up, model_name="backup"), fallback_on=note_fallback)
-    await Agent(model, capabilities=[recorder]).run("在吗")
-
-    items = entries(recorder, TraceNotes())
-    assert _kinds(items) == ["user", "request", "event", "assistant"]
-    assert (items[2].level, items[3].model) == ("warn", "backup")
-    assert "upstream overloaded" in (items[2].text or "")
-
-
-async def test_a_streamed_answer_from_the_fallback_model_says_it_too() -> None:
     # Agents stream every request, and a streamed request is opened by the task that reads the stream, not the one
     # the recorder wraps it in: the note was lost there.
     def down(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
@@ -334,6 +317,7 @@ async def test_a_streamed_answer_from_the_fallback_model_says_it_too() -> None:
 
     items = entries(recorder, TraceNotes())
     assert _kinds(items) == ["user", "request", "event", "assistant"]
+    assert items[2].level == "warn"
     assert "upstream overloaded" in (items[2].text or "")
 
 

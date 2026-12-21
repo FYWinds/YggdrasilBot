@@ -41,6 +41,7 @@ PICTURE = "https://img.example.com/cat.png"
 @pytest.fixture(autouse=True)
 def runtime(snapshot: Callable[..., Snapshot], monkeypatch: pytest.MonkeyPatch) -> FakeQQ:
     snapshot()
+    bridge.register_bridge()
     qq = FakeQQ()
     monkeypatch.setattr(qq_client, "connected", lambda: qq)
 

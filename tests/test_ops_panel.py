@@ -18,14 +18,14 @@ from tests.support.groups import fresh_group
 from tests.support.models import prompt_of, streaming_model
 from tests.support.qq import FakeQQ, incoming
 from yggdrasil import runtime
-from yggdrasil.agent.deps import Handles
+from yggdrasil.agent.deps import Deps, Handles, OpsState
 from yggdrasil.db.models import ConfigAudit, Invocation, Provider, UserAlias
 from yggdrasil.db.session import get_session
 from yggdrasil.ingest.writer import IncomingMessage
 from yggdrasil.llm.registry import ResolvedModel
 from yggdrasil.ops import agent as ops_agent
 from yggdrasil.ops import panel
-from yggdrasil.ops.tools import OpsDeps, api_call, api_reference, confirm_pending, ops_tools
+from yggdrasil.ops.tools import api_call, api_reference, confirm_pending, ops_tools
 from yggdrasil.qq import segments as seg
 from yggdrasil.qq.client import QQ
 from yggdrasil.qq.model import Login, Message, Sender
@@ -39,13 +39,13 @@ def _owner(snapshot: Callable[..., runtime.Snapshot]) -> None:
     snapshot(superusers=frozenset({OWNER}))
 
 
-def _ctx(held: str | None = None) -> RunContext[OpsDeps]:
+def _ctx(held: str | None = None) -> RunContext[Deps]:
     """A tool's context in the run of one instruction from the owner; ``held`` is what that run found waiting."""
-    deps = OpsDeps(cast(QQ, None), None, OWNER, Settings(), Handles(), "ops", held=held)
+    deps = Deps(cast(QQ, None), None, OWNER, Settings(), Handles(), "ops", ops=OpsState(held=held))
     return RunContext(deps=deps, model=TestModel(), usage=RunUsage())
 
 
-def _offered(ctx: RunContext[OpsDeps]) -> set[str]:
+def _offered(ctx: RunContext[Deps]) -> set[str]:
     return {tool.name for tool in ops_tools(ctx.deps)}
 
 

@@ -75,7 +75,6 @@ class JobBackend(Protocol):
 class Output:
     text: str
     size: int
-    truncated: bool
 
 
 class JobOps:
@@ -141,13 +140,12 @@ class JobOps:
         size = int(first) if first.strip().isdigit() else 0
         head_bytes = rest[: min(head, size)]
         tail_bytes = rest[min(head, size) :]
-        truncated = size > head + tail
         text = clean_output(head_bytes)
         if tail_bytes:
             gap = size - len(head_bytes) - len(tail_bytes)
-            text += f"\n…（中间省略 {gap} 字节）…\n" if truncated else ""
+            text += f"\n…（中间省略 {gap} 字节）…\n" if size > head + tail else ""
             text += clean_output(tail_bytes)
-        return Output(text=text, size=size, truncated=truncated)
+        return Output(text=text, size=size)
 
     async def tail_text(self, path: str, chars: int) -> str:
         return (await self.output(path, head=0, tail=chars * 3)).text[-chars:]

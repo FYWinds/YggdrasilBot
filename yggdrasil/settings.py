@@ -403,7 +403,6 @@ class StickerDropSettings(BaseModel):
 
 
 class PrivacySettings(BaseModel):
-    log_message_content: bool = False
     capture_llm_content: bool = Field(
         default=True,
         description="保存提示词、思考、工具参数和结果、图片原文：控制台的对话记录和 trace 都用它；关闭后只记结构和用量",
@@ -457,16 +456,6 @@ def _merge_model(model: type[BaseModel], base: dict[str, Any], override: dict[st
             and isinstance(out.get(key), dict)
         ):
             out[key] = _merge_model(ann, out[key], value)
-        else:
-            out[key] = value
-    return out
-
-
-def deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
-    out = dict(base)
-    for key, value in override.items():
-        if isinstance(value, dict) and isinstance(out.get(key), dict):
-            out[key] = deep_merge(out[key], value)
         else:
             out[key] = value
     return out

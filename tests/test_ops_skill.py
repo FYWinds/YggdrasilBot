@@ -18,7 +18,7 @@ from tests.support.groups import fresh_group
 from tests.support.models import prompt_of, streaming_model
 from tests.support.qq import FakeQQ, incoming
 from yggdrasil import runtime
-from yggdrasil.agent.deps import Handles
+from yggdrasil.agent.deps import Deps, Handles, OpsState
 from yggdrasil.agent.skills import SKILLS, skill_names
 from yggdrasil.agent.tools import ALL_TOOLS, action_tools
 from yggdrasil.agent.tools import sandbox as sandbox_tools
@@ -29,7 +29,6 @@ from yggdrasil.moderation.guard import Verdict
 from yggdrasil.ops import panel
 from yggdrasil.ops import skill as ops_skill
 from yggdrasil.ops.tools import (
-    OpsDeps,
     TriggerSpec,
     api_call,
     ban_user,
@@ -63,9 +62,10 @@ async def clean() -> AsyncIterator[None]:
         await s.execute(delete(Invocation).where(Invocation.group_id == GROUP))
 
 
-def _ctx(qq: FakeQQ | None = None, *, user_id: int = OWNER, held: str | None = None) -> RunContext[OpsDeps]:
+def _ctx(qq: FakeQQ | None = None, *, user_id: int = OWNER, held: str | None = None) -> RunContext[Deps]:
     """A management tool's context in a chat run of ``user_id``; ``held`` is what that run found waiting."""
-    deps = OpsDeps(qq or FakeQQ(self_id=BOT), GROUP, user_id, Settings(), Handles(), "chat", ask_first=True, held=held)
+    ops = OpsState(ask_first=True, held=held)
+    deps = Deps(qq or FakeQQ(self_id=BOT), GROUP, user_id, Settings(), Handles(), "chat", ops=ops)
     return RunContext(deps=deps, model=TestModel(), usage=RunUsage())
 
 

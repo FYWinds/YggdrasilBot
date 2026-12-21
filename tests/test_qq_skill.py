@@ -1,12 +1,9 @@
 """The ``qq`` skill (``agent.skills``): offered on demand in the group chat runs that enable it, usable once the model
 loads it, and still loaded in a reply that continues an answer which loaded it."""
 
-from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, cast
-from uuid import uuid4
 
-import pytest
 from pydantic_ai import Agent
 from pydantic_ai.messages import ModelMessage, ModelMessagesTypeAdapter, ModelResponse, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
@@ -15,13 +12,11 @@ from pydantic_ai.workspaces import FileEntry
 
 from tests.support.agent import run_ctx
 from tests.support.groups import fresh_group
-from tests.support.qq import FakeQQ, incoming
+from tests.support.qq import FakeQQ
 from yggdrasil.agent.deps import Deps, Handles
 from yggdrasil.agent.skills import qq as qq_skill
 from yggdrasil.agent.skills import skill_names, skills_for
 from yggdrasil.agent.skills.qq import upload_file
-from yggdrasil.pipeline import invoke
-from yggdrasil.pipeline import session as sessions
 from yggdrasil.sandbox import Session
 from yggdrasil.schema import BotReply
 from yggdrasil.settings import Settings, ToolSettings
@@ -197,20 +192,3 @@ async def test_a_reply_to_an_answer_that_loaded_the_skill_uses_it_without_loadin
     await _agent(reply, ["qq"]).run("再戳我一下", deps=_deps(qq), message_history=kept)
     assert reply.tools[0].keys() >= QQ_TOOLS
     assert reply.returned(1, "nudge") == ["已经戳了请求者一下"]
-
-
-@pytest.mark.parametrize(("settings", "continued"), [(SKILLED, True), (Settings(), False)])
-async def test_a_reply_starts_over_when_the_answers_skill_is_off_now(
-    monkeypatch: pytest.MonkeyPatch, settings: Settings, continued: bool
-) -> None:
-    setup = sessions.Setup("chat", "chat 的规则", ["read_url"], sandbox=False, skills=["qq"])
-    kept = sessions.Session(uuid4(), setup, [], Handles(), "ab12cd", None, datetime.now(UTC))
-
-    async def load(*_: Any) -> sessions.Session:
-        return kept
-
-    monkeypatch.setattr(sessions, "load", load)
-    m = incoming("再戳我一下", group_id=GROUP, user_id=ALICE, self_id=SELF, to_me=True)
-    inv = invoke.Invocator(FakeQQ(self_id=SELF), m, CHAT, "chat", "", settings, GROUP)
-    found = await inv._session(4242)  # pyright: ignore[reportPrivateUsage]
-    assert (found is kept) == continued

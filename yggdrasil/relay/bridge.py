@@ -12,8 +12,9 @@ What a token may do and how a call runs is :mod:`yggdrasil.agent.bridge`.
 """
 
 import json
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any
 from urllib.parse import quote
 
 from starlette.requests import Request
@@ -44,26 +45,27 @@ class Media:
     content_type: str
 
 
-class ToolBridgeHandler(Protocol):
-    """Bot-side tool bridge implementation, registered at startup by ``yggdrasil.agent.bridge``."""
+@dataclass(frozen=True, slots=True)
+class ToolBridge:
+    """The bot's side of the bridge, registered at startup by ``yggdrasil.agent.bridge``."""
 
-    def tool_specs(self, grant: Grant) -> list[dict[str, Any]]: ...
-    async def call_tool(self, grant: Grant, name: str, args: object) -> str: ...
-    async def fetch_media(self, grant: Grant, ref: object) -> Media: ...
-
-
-_handler: ToolBridgeHandler | None = None
+    tool_specs: Callable[[Grant], list[dict[str, Any]]]
+    call_tool: Callable[[Grant, str, object], Awaitable[str]]
+    fetch_media: Callable[[Grant, object], Awaitable[Media]]
 
 
-def register(handler: ToolBridgeHandler) -> None:
-    global _handler
-    _handler = handler
+_registered: ToolBridge | None = None
 
 
-def _bridge() -> ToolBridgeHandler:
-    if _handler is None:
+def register(bridge: ToolBridge) -> None:
+    global _registered
+    _registered = bridge
+
+
+def _bridge() -> ToolBridge:
+    if _registered is None:
         raise Refused(503, "工具桥接未就绪")
-    return _handler
+    return _registered
 
 
 class BodyTooLarge(Exception):

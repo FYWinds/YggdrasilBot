@@ -51,13 +51,12 @@ TASKS = (
     "memory_glossary",
     "memory_profile",
     "memory_digest",
-    # Image generation (yggdrasil.tools.image), a direct POST {base}/images in OpenRouter's shape.
+    # Image generation (the generate_image tool), a direct POST {base}/images in OpenRouter's shape.
     "image",
     # Picks a sticker to drop into the chat (yggdrasil.stickers.drop): a decision model such as Jev on OpenRouter's
     # Decisions API or Gemini Decision on Google's, not a chat model.
     "sticker_pick",
 )
-CHAT_TASKS = tuple(t for t in TASKS if t not in ("agent", "moderation", "embedding", "rerank", "image", "sticker_pick"))
 # Capabilities a route's models must have; checked on save when the catalog knows the model.
 # Agents with tools or structured output (pydantic-ai output tools) need tool calling.
 TASK_NEEDS: dict[str, tuple[str, ...]] = {
