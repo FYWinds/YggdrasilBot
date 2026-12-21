@@ -370,14 +370,14 @@ class StickerDropSettings(BaseModel):
     min_new_messages: int = Field(
         default=60, ge=1, description="上次判断之后群里新增这么多条消息（不算 bot 的）才再判断一次；每 5 分钟检查一次"
     )
-    daily_max: int = Field(default=40, ge=0, description="每个群每天最多发几张（Asia/Shanghai 零点重置）")
+    daily_max: int = Field(default=60, ge=0, description="每个群每天最多发几张（Asia/Shanghai 零点重置）")
     min_gap_minutes: int = Field(default=15, ge=0, description="两张之间至少间隔多少分钟")
     active_within_minutes: int = Field(
         default=5, ge=1, description="群里最后一条消息在这么多分钟以内才发（聊天已经冷了就不发）"
     )
     # Prod replay (main group, 2026-11-14..19, 1800-2800 messages a day): 27-40 checks a day passed
     # min_new_messages, the model put 84 % of them at 0.4 or more; with 0.7 that makes ~17 a day (15-19).
-    # Owner, 2026-12-20: a fit above 0.6 goes out without the dice, and the cap doubled from 20. In the week
+    # Owner, 2026-12-20: a fit above 0.6 goes out without the dice, and the cap went from 20 to 60. In the week
     # before, 23 of the 35 picks the dice dropped had a fit above 0.6.
     min_fit: float = Field(
         default=0.4, ge=0, le=1, description="决策模型判断「最后几条适合用表情接话」的概率至少要这么高"
