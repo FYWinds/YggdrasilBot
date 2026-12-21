@@ -13,6 +13,7 @@ from pydantic_ai.models.fallback import FallbackModel
 from pydantic_ai.models.function import AgentInfo
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage, UsageLimits
+from ygg._common import clean as helper_clean
 
 from tests.support.groups import fresh_group
 from tests.support.models import streaming_model
@@ -34,8 +35,19 @@ from yggdrasil.schema import ModelCaps
 from yggdrasil.settings import Settings, effective_settings
 
 
-def test_clean_output_strips_nul_bytes_m21() -> None:
-    assert clean_output(b"hello\x00world\x1b[31m!\x1b[0m\nfoo\rbar\x00") == "helloworld!\nbar"
+@pytest.mark.parametrize(
+    ("raw", "text"),
+    [
+        (b"hello\x00world\x1b[31m!\x1b[0m\nfoo\rbar\x00", "helloworld!\nbar"),  # Postgres rejects NUL
+        (b"line one\r\nline two\r\n", "line one\nline two\n"),
+        (b"10%\r50%\r100%\r\ndone\r\n", "100%\ndone\n"),
+        (b"10%\r100%\r", "100%"),
+        (b"a\x07b\x08\x1b]0;title\x07c", "abc"),
+    ],
+)
+def test_job_output_is_cleaned_like_the_output_of_sh(raw: bytes, text: str) -> None:
+    assert clean_output(raw) == text
+    assert helper_clean(raw.decode()) == text  # the copy inside the sandbox
 
 
 def test_effective_settings_replaces_map_fields_without_resurrecting_defaults_m34() -> None:
