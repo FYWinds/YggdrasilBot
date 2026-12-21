@@ -388,6 +388,120 @@
         }
       }
     },
+    "/providers/{provider_id}/manual-caps": {
+      "put": {
+        "tags": [
+          "providers"
+        ],
+        "summary": "Set Provider Manual Caps",
+        "description": "One model's capabilities typed in by hand: they win over its alias, the provider's own list and models.dev.",
+        "operationId": "set_provider_manual_caps",
+        "parameters": [
+          {
+            "name": "provider_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Provider Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualCapsIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapsResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/model-catalog/twins": {
+      "get": {
+        "tags": [
+          "providers"
+        ],
+        "summary": "Get Model Twins",
+        "operationId": "get_model_twins",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TwinsDoc"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "providers"
+        ],
+        "summary": "Set Model Twins",
+        "description": "Replace the list and recompute every provider's capabilities with it.",
+        "operationId": "set_model_twins",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TwinsDoc"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TwinsResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/search-providers": {
       "get": {
         "tags": [
@@ -5328,6 +5442,29 @@
         "title": "BridgeCall",
         "description": "A bot tool (or ``media``, a fetch of an attachment's bytes) that code in a workspace called through the tool\nbridge. Kept on the ``sh`` / ``py`` tool entry whose code made it (a job's on an event entry); like entries, it\ncarries arguments and result text only in ``full`` mode."
       },
+      "CapsResult": {
+        "properties": {
+          "provider": {
+            "$ref": "#/components/schemas/ProviderOut"
+          },
+          "catalog_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Error"
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider"
+        ],
+        "title": "CapsResult"
+      },
       "CloseOpenOut": {
         "properties": {
           "closed": {
@@ -7331,6 +7468,89 @@
         ],
         "title": "LockIn"
       },
+      "ManualCaps": {
+        "properties": {
+          "vision": {
+            "type": "boolean",
+            "title": "Vision"
+          },
+          "pdf": {
+            "type": "boolean",
+            "title": "Pdf"
+          },
+          "tools": {
+            "type": "boolean",
+            "title": "Tools"
+          },
+          "reasoning": {
+            "type": "boolean",
+            "title": "Reasoning"
+          },
+          "context": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context"
+          },
+          "output": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output"
+          },
+          "image_output": {
+            "type": "boolean",
+            "title": "Image Output",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "vision",
+          "pdf",
+          "tools",
+          "reasoning"
+        ],
+        "title": "ManualCaps",
+        "description": "One model's capabilities as typed in the console; they stand in for whatever the catalogs say about it."
+      },
+      "ManualCapsIn": {
+        "properties": {
+          "model": {
+            "type": "string",
+            "pattern": "\\S",
+            "title": "Model"
+          },
+          "caps": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ManualCaps"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "model",
+          "caps"
+        ],
+        "title": "ManualCapsIn"
+      },
       "Me": {
         "properties": {
           "email": {
@@ -8492,6 +8712,13 @@
             "type": "object",
             "title": "Model Caps"
           },
+          "manual_caps": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ManualCaps"
+            },
+            "type": "object",
+            "title": "Manual Caps"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -8517,6 +8744,7 @@
           "models_fetched_at",
           "model_aliases",
           "model_caps",
+          "manual_caps",
           "created_at",
           "updated_at"
         ],
@@ -10660,6 +10888,67 @@
           "snapshot_version"
         ],
         "title": "TriggerTestOut"
+      },
+      "Twin": {
+        "properties": {
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "same_as": {
+            "type": "string",
+            "title": "Same As"
+          }
+        },
+        "type": "object",
+        "required": [
+          "model",
+          "same_as"
+        ],
+        "title": "Twin"
+      },
+      "TwinsDoc": {
+        "properties": {
+          "twins": {
+            "items": {
+              "$ref": "#/components/schemas/Twin"
+            },
+            "type": "array",
+            "title": "Twins"
+          }
+        },
+        "type": "object",
+        "required": [
+          "twins"
+        ],
+        "title": "TwinsDoc"
+      },
+      "TwinsResult": {
+        "properties": {
+          "twins": {
+            "items": {
+              "$ref": "#/components/schemas/Twin"
+            },
+            "type": "array",
+            "title": "Twins"
+          },
+          "catalog_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Error"
+          }
+        },
+        "type": "object",
+        "required": [
+          "twins"
+        ],
+        "title": "TwinsResult"
       },
       "Usage": {
         "properties": {

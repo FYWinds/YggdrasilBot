@@ -29,7 +29,7 @@ from pydantic_ai.usage import UsageLimits
 
 from yggdrasil.config import APP_CONFIG
 from yggdrasil.core.metrics import LLM_REQUESTS, LLM_TOKENS
-from yggdrasil.llm.catalog import UPSTREAM_PREFIX, ModelCaps
+from yggdrasil.llm.catalog import MANUAL_PREFIX, UPSTREAM_PREFIX, ModelCaps
 from yggdrasil.llm.errors import note_fallback
 from yggdrasil.llm.streaming import MeteredModel
 from yggdrasil.runtime import ProviderInfo, Route, Snapshot, snapshot
@@ -180,8 +180,9 @@ _VENDORS = {
 
 
 def display_name(p: ProviderInfo, model: str) -> str:
-    """The model as users may see it: the catalog match, never our provider or gateway prefixes."""
-    if caps := p.caps.get(model):
+    """The model as users may see it: the catalog match, never our provider or gateway prefixes. Capabilities typed
+    in by hand name no catalog entry, so such a model goes by its own id."""
+    if (caps := p.caps.get(model)) and not caps.catalog_id.startswith(MANUAL_PREFIX):
         vendor, sep, name = caps.catalog_id.removeprefix(UPSTREAM_PREFIX).partition("/")
         if sep:
             return f"{_VENDORS.get(vendor, vendor.capitalize())}/{name}"

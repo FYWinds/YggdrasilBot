@@ -1,4 +1,5 @@
-"""OpenAI-compatible providers: CRUD, connectivity test, balance, model list + capability refresh, aliases."""
+"""OpenAI-compatible providers: CRUD, connectivity test, balance, model list + capability refresh, aliases, manual
+capabilities; and the list of models the capability catalog leaves out (twins)."""
 
 from datetime import UTC, datetime
 from typing import Literal
@@ -13,13 +14,14 @@ from sqlalchemy.exc import IntegrityError
 from yggdrasil.admin.auth import Actor
 from yggdrasil.admin.common import NEEDS_CONFIRM, Ok, change, conflict, not_found, unavailable, unprocessable
 from yggdrasil.crypto import decrypt, encrypt, mask
-from yggdrasil.db.models import Provider
+from yggdrasil.db.models import Provider, SettingsDoc
 from yggdrasil.db.session import get_session
 from yggdrasil.llm.balance import BalanceError, BalanceOut, BalanceUnsupported, fetch_balance
-from yggdrasil.llm.catalog import Catalog, ModelCaps, load_catalog
-from yggdrasil.stores.providers import ProviderProbe, apply_caps, fetch_models
+from yggdrasil.llm.catalog import Catalog, ManualCaps, ModelCaps, load_catalog
+from yggdrasil.stores.providers import TWINS_KEY, ProviderProbe, apply_caps, fetch_models, load_twins
 
 router = APIRouter(prefix="/providers", tags=["providers"])
+catalog_router = APIRouter(prefix="/model-catalog", tags=["providers"])
 
 
 class ProviderOut(BaseModel):
@@ -35,6 +37,7 @@ class ProviderOut(BaseModel):
     models_fetched_at: datetime | None
     model_aliases: dict[str, str]
     model_caps: dict[str, ModelCaps]
+    manual_caps: dict[str, ManualCaps]
     created_at: datetime
     updated_at: datetime
 
@@ -77,6 +80,7 @@ def _out(p: Provider) -> ProviderOut:
         models_fetched_at=p.models_fetched_at,
         model_aliases={str(k): str(v) for k, v in (p.model_aliases or {}).items()},
         model_caps={k: ModelCaps.model_validate(v) for k, v in (p.model_caps or {}).items()},
+        manual_caps={str(k): ManualCaps.model_validate(v) for k, v in (p.manual_caps or {}).items()},
         created_at=p.created_at,
         updated_at=p.updated_at,
     )
@@ -230,7 +234,7 @@ async def refresh_provider_models(provider_id: int, actor: Actor) -> RefreshResu
         p.models = ids
         p.upstream_caps = upstream
         p.models_fetched_at = datetime.now(UTC)
-        apply_caps(p, catalog)
+        apply_caps(p, catalog, await load_twins(c.session))
         c.detail = {"count": len(ids), "with_caps": len(p.model_caps), "upstream_caps": len(upstream)}
         await c.session.flush()
         await c.session.refresh(p)
@@ -242,9 +246,12 @@ class AliasesIn(BaseModel):
     aliases: dict[str, str]
 
 
-class AliasesResult(BaseModel):
+class CapsResult(BaseModel):
     provider: ProviderOut
-    catalog_error: str | None = None
+    catalog_error: str | None = None  # models.dev unreachable: see ``apply_caps`` for what is kept
+
+
+class AliasesResult(CapsResult):
     unmatched: list[str] = Field(default_factory=list)  # aliased ids the catalog still can't resolve
 
 
@@ -257,9 +264,81 @@ async def set_provider_aliases(provider_id: int, body: AliasesIn, actor: Actor) 
         if p is None:
             raise not_found("provider ")
         p.model_aliases = aliases
-        apply_caps(p, catalog)
+        apply_caps(p, catalog, await load_twins(c.session))
         c.detail = {"aliases": aliases}
         await c.session.flush()
         await c.session.refresh(p)
     unmatched = [] if catalog_error else sorted(k for k in aliases if k not in (p.model_caps or {}))
     return AliasesResult(provider=_out(p), catalog_error=catalog_error, unmatched=unmatched)
+
+
+class ManualCapsIn(BaseModel):
+    model: str = Field(pattern=r"\S")
+    caps: ManualCaps | None  # None: back to the alias and the catalogs
+
+
+@router.put("/{provider_id}/manual-caps")
+async def set_provider_manual_caps(provider_id: int, body: ManualCapsIn, actor: Actor) -> CapsResult:
+    """One model's capabilities typed in by hand: they win over its alias, the provider's own list and models.dev."""
+    model = body.model.strip()
+    catalog, catalog_error = await _catalog()
+    async with change(actor, "provider", "set_manual_caps", provider_id) as c:
+        p = await c.session.get(Provider, provider_id)
+        if p is None:
+            raise not_found("provider ")
+        manual = dict(p.manual_caps or {})
+        if body.caps is None:
+            manual.pop(model, None)
+        else:
+            manual[model] = body.caps.model_dump()
+        p.manual_caps = manual
+        apply_caps(p, catalog, await load_twins(c.session))
+        c.detail = {"model": model, "caps": manual.get(model)}
+        await c.session.flush()
+        await c.session.refresh(p)
+    return CapsResult(provider=_out(p), catalog_error=catalog_error)
+
+
+class Twin(BaseModel):
+    model: str  # a part of the id of a model models.dev leaves out: "claude-opus-5-6", "claude-mythos-"
+    same_as: str  # what stands in its place in the id of the listed model: "claude-opus-5-5", "claude-fable-"
+
+
+class TwinsDoc(BaseModel):
+    twins: list[Twin]
+
+
+class TwinsResult(TwinsDoc):
+    catalog_error: str | None = None  # models.dev unreachable: capabilities follow at each provider's next refresh
+
+
+@catalog_router.get("/twins")
+async def get_model_twins() -> TwinsDoc:
+    async with get_session() as s:
+        return TwinsDoc(twins=[Twin(model=name, same_as=twin) for name, twin in await load_twins(s)])
+
+
+@catalog_router.put("/twins")
+async def set_model_twins(body: TwinsDoc, actor: Actor) -> TwinsResult:
+    """Replace the list and recompute every provider's capabilities with it."""
+    twins = [(t.model.strip().lower(), t.same_as.strip().lower()) for t in body.twins]
+    if any(not name or not twin for name, twin in twins):
+        raise unprocessable("每一条的两栏都要填")
+    if same := [name for name, twin in twins if name == twin]:
+        raise unprocessable(f"两栏不能相同：{'、'.join(same)}")
+    names = [name for name, _ in twins]
+    if repeated := sorted({name for name in names if names.count(name) > 1}):
+        raise unprocessable(f"重复的条目：{'、'.join(repeated)}")
+    catalog, catalog_error = await _catalog()
+    async with change(actor, "model_catalog", "set_twins") as c:
+        value = {"twins": [list(t) for t in twins]}
+        doc = await c.session.get(SettingsDoc, TWINS_KEY)
+        if doc is None:
+            c.session.add(SettingsDoc(key=TWINS_KEY, value=value))
+        else:
+            doc.value = value
+        if catalog is not None:
+            for p in (await c.session.scalars(select(Provider))).all():
+                apply_caps(p, catalog, twins)
+        c.detail = value
+    return TwinsResult(twins=[Twin(model=name, same_as=twin) for name, twin in twins], catalog_error=catalog_error)

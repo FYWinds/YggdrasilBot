@@ -36,6 +36,7 @@ from yggdrasil.core.log import LOGGER
 _ROUTERS = (
     dashboard.router,
     providers.router,
+    providers.catalog_router,
     search_providers.router,
     routes.router,
     settings_api.router,

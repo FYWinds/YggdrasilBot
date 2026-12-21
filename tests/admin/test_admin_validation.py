@@ -330,6 +330,78 @@ async def test_aliases_resolve_caps_and_routes_reject_incapable_models(
             await s.execute(delete(Provider).where(Provider.id == pid))
 
 
+@pytest.mark.db
+async def test_twins_and_manual_caps_fill_in_what_the_catalog_leaves_out(
+    client: httpx.AsyncClient, published: list[str], cleanup_audit: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def _load() -> Catalog:
+        return _CATALOG
+
+    monkeypatch.setattr(providers_api, "load_catalog", _load)
+    name = f"pytest-{uuid.uuid4().hex[:8]}"
+    resp = await client.post("/api/providers", json={"name": name, "base_url": "http://127.0.0.1:9/v1"})
+    pid = resp.json()["id"]
+
+    async def caps_of(model: str) -> dict | None:
+        providers = {p["id"]: p for p in (await client.get("/api/providers")).json()}
+        return providers[pid]["model_caps"].get(model)
+
+    try:
+        async with get_session() as s:
+            row = await s.get(Provider, pid)
+            assert row is not None
+            row.models = ["gw/claude-y", "gw/text-only"]
+        built_in = (await client.get("/api/model-catalog/twins")).json()["twins"]
+        assert built_in == [{"model": "claude-mythos-", "same_as": "claude-fable-"}]
+
+        repeated = await client.put(
+            "/api/model-catalog/twins",
+            json={
+                "twins": [{"model": "claude-y", "same_as": "claude-x"}, {"model": " Claude-Y ", "same_as": "text-only"}]
+            },
+        )
+        assert repeated.status_code == 422
+        assert "claude-y" in repeated.text
+
+        saved = await client.put(
+            "/api/model-catalog/twins", json={"twins": [{"model": "Claude-Y", "same_as": "claude-x"}]}
+        )
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["twins"] == [{"model": "claude-y", "same_as": "claude-x"}]
+        # Saving the list recomputed the provider that was already there, without a refresh of its models.
+        twin = await caps_of("gw/claude-y")
+        assert twin is not None
+        assert (twin["catalog_id"], twin["vision"]) == ("anthropic/claude-y", True)
+
+        typed = {
+            "vision": False,
+            "pdf": False,
+            "tools": True,
+            "reasoning": False,
+            "context": 32000,
+            "output": None,
+            "image_output": False,
+        }
+        res = await client.put(f"/api/providers/{pid}/manual-caps", json={"model": "gw/claude-y", "caps": typed})
+        assert res.status_code == 200, res.text
+        assert res.json()["provider"]["model_caps"]["gw/claude-y"] == {"catalog_id": "manual:gw/claude-y", **typed}
+        # Neither an alias saved afterwards nor a new twin list takes it back.
+        await client.put(f"/api/providers/{pid}/aliases", json={"aliases": {"gw/claude-y": "anthropic/claude-x"}})
+        await client.put("/api/model-catalog/twins", json={"twins": []})
+        assert await caps_of("gw/claude-y") == {"catalog_id": "manual:gw/claude-y", **typed}
+        blind = await client.put("/api/routes/vision", json={"provider_id": pid, "model": "gw/claude-y"})
+        assert blind.status_code == 422
+        assert "手动填写" in blind.text
+
+        back = await client.put(f"/api/providers/{pid}/manual-caps", json={"model": "gw/claude-y", "caps": None})
+        assert back.json()["provider"]["manual_caps"] == {}
+        assert back.json()["provider"]["model_caps"]["gw/claude-y"]["catalog_id"] == "anthropic/claude-x"
+    finally:
+        async with get_session() as s:
+            await s.execute(delete(Provider).where(Provider.id == pid))
+            await s.execute(delete(SettingsDoc).where(SettingsDoc.key == "llm.twins"))
+
+
 async def _route(task: str) -> tuple[int, str] | None:
     async with get_session() as s:
         r = await s.get(TaskRoute, task)

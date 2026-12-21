@@ -337,6 +337,17 @@ export type BridgeCall = {
 };
 
 /**
+ * CapsResult
+ */
+export type CapsResult = {
+    provider: ProviderOut;
+    /**
+     * Catalog Error
+     */
+    catalog_error?: string | null;
+};
+
+/**
  * CloseOpenOut
  */
 export type CloseOpenOut = {
@@ -1443,6 +1454,53 @@ export type LockIn = {
 };
 
 /**
+ * ManualCaps
+ *
+ * One model's capabilities as typed in the console; they stand in for whatever the catalogs say about it.
+ */
+export type ManualCaps = {
+    /**
+     * Vision
+     */
+    vision: boolean;
+    /**
+     * Pdf
+     */
+    pdf: boolean;
+    /**
+     * Tools
+     */
+    tools: boolean;
+    /**
+     * Reasoning
+     */
+    reasoning: boolean;
+    /**
+     * Context
+     */
+    context?: number | null;
+    /**
+     * Output
+     */
+    output?: number | null;
+    /**
+     * Image Output
+     */
+    image_output?: boolean;
+};
+
+/**
+ * ManualCapsIn
+ */
+export type ManualCapsIn = {
+    /**
+     * Model
+     */
+    model: string;
+    caps: ManualCaps | null;
+};
+
+/**
  * Me
  */
 export type Me = {
@@ -2215,6 +2273,12 @@ export type ProviderOut = {
      */
     model_caps: {
         [key: string]: ModelCaps;
+    };
+    /**
+     * Manual Caps
+     */
+    manual_caps: {
+        [key: string]: ManualCaps;
     };
     /**
      * Created At
@@ -3509,6 +3573,44 @@ export type TriggerTestOut = {
 };
 
 /**
+ * Twin
+ */
+export type Twin = {
+    /**
+     * Model
+     */
+    model: string;
+    /**
+     * Same As
+     */
+    same_as: string;
+};
+
+/**
+ * TwinsDoc
+ */
+export type TwinsDoc = {
+    /**
+     * Twins
+     */
+    twins: Array<Twin>;
+};
+
+/**
+ * TwinsResult
+ */
+export type TwinsResult = {
+    /**
+     * Twins
+     */
+    twins: Array<Twin>;
+    /**
+     * Catalog Error
+     */
+    catalog_error?: string | null;
+};
+
+/**
  * Usage
  */
 export type Usage = {
@@ -3946,6 +4048,77 @@ export type SetProviderAliasesResponses = {
 };
 
 export type SetProviderAliasesResponse = SetProviderAliasesResponses[keyof SetProviderAliasesResponses];
+
+export type SetProviderManualCapsData = {
+    body: ManualCapsIn;
+    path: {
+        /**
+         * Provider Id
+         */
+        provider_id: number;
+    };
+    query?: never;
+    url: '/providers/{provider_id}/manual-caps';
+};
+
+export type SetProviderManualCapsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type SetProviderManualCapsError = SetProviderManualCapsErrors[keyof SetProviderManualCapsErrors];
+
+export type SetProviderManualCapsResponses = {
+    /**
+     * Successful Response
+     */
+    200: CapsResult;
+};
+
+export type SetProviderManualCapsResponse = SetProviderManualCapsResponses[keyof SetProviderManualCapsResponses];
+
+export type GetModelTwinsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/model-catalog/twins';
+};
+
+export type GetModelTwinsResponses = {
+    /**
+     * Successful Response
+     */
+    200: TwinsDoc;
+};
+
+export type GetModelTwinsResponse = GetModelTwinsResponses[keyof GetModelTwinsResponses];
+
+export type SetModelTwinsData = {
+    body: TwinsDoc;
+    path?: never;
+    query?: never;
+    url: '/model-catalog/twins';
+};
+
+export type SetModelTwinsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type SetModelTwinsError = SetModelTwinsErrors[keyof SetModelTwinsErrors];
+
+export type SetModelTwinsResponses = {
+    /**
+     * Successful Response
+     */
+    200: TwinsResult;
+};
+
+export type SetModelTwinsResponse = SetModelTwinsResponses[keyof SetModelTwinsResponses];
 
 export type ListSearchProvidersData = {
     body?: never;

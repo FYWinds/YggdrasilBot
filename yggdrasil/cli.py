@@ -66,7 +66,7 @@ async def provider_refresh(args: argparse.Namespace) -> None:
         p.models = ids
         p.upstream_caps = upstream
         p.models_fetched_at = datetime.now(UTC)
-        providers_store.apply_caps(p, catalog)
+        providers_store.apply_caps(p, catalog, await providers_store.load_twins(c.session))
         c.detail = {"count": len(ids), "with_caps": len(p.model_caps), "upstream_caps": len(upstream)}
         _out(p.name, json.dumps(p.models, ensure_ascii=False), f"caps={len(p.model_caps)}")
 
