@@ -16,6 +16,7 @@ from pydantic_ai.usage import UsageLimits
 from yggdrasil.agent.budget import ToolBudget
 from yggdrasil.agent.deps import Deps, Handles
 from yggdrasil.agent.repair import ReplyRepair
+from yggdrasil.agent.tools.base import ToolFailures
 from yggdrasil.agent.tools.images import check_reply_images, reply_images
 from yggdrasil.core.log import LOGGER
 from yggdrasil.delivery.forward import send_forward, strip_markdown
@@ -88,7 +89,7 @@ def build_reply_agent(
         instructions=[instructions, reply_format()] if prompted else instructions,
         tools=tools,
         # The recorder sees every call, the budget's skipped ones too; the skipped ones reach no other wrapper.
-        capabilities=[recorder, budget, ReplyRepair(), *capabilities],
+        capabilities=[recorder, budget, ToolFailures(), ReplyRepair(), *capabilities],
         name=handler,
         retries=2,
     )

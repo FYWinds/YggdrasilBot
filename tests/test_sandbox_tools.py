@@ -6,7 +6,7 @@ from typing import Any, cast
 
 import pytest
 from pydantic import ValidationError
-from pydantic_ai import Agent, BinaryContent, RunContext, ToolReturn
+from pydantic_ai import Agent, BinaryContent, RunContext, Tool, ToolReturn
 from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.workspaces.protocol import FileEntry
@@ -16,11 +16,12 @@ from tests.support.files import colors, png
 from yggdrasil.agent.deps import Deps
 from yggdrasil.agent.tools import sandbox as sandbox_tools
 from yggdrasil.agent.tools import suite_enabled, tool_names, tools_for
+from yggdrasil.agent.tools.base import ToolFailures
 from yggdrasil.agent.tools.images import reply_images
 from yggdrasil.agent.tools.sandbox import format_py, format_sh, open_workspace, py, sandbox_put, sh
 from yggdrasil.media import safe_name
 from yggdrasil.moderation.image import parse_answer
-from yggdrasil.sandbox import SandboxError
+from yggdrasil.sandbox import SandboxError, SandboxToolError
 from yggdrasil.sandbox.backend import ExecResult
 from yggdrasil.sandbox.state import Link
 from yggdrasil.schema import BotReply, Section
@@ -425,6 +426,43 @@ async def test_ws_file_tools_read_and_edit_next_to_the_bots_own_read_file():
     assert results[1].startswith("Edited a.txt")
     assert workspace.files["/w/a.txt"] == b"one\n2\n"
     assert deps.tool_counts == {"ws_read_file": 1, "ws_edit_file": 1}
+
+
+async def test_a_tool_that_raises_fails_its_call_and_the_run_goes_on():
+    # Prod, 2026-12-22: ``ws_read_file`` before a workspace was chosen. The harness reports a workspace's refusal as
+    # a failed call only once it knows the working directory; this one came while it asked for it, and ended the run
+    # with the message that told the model what to do next.
+    class Unchosen(MemoryWorkspace):
+        async def working_dir(self) -> str:
+            raise SandboxToolError("还没有选工作区，先用 open_workspace")
+
+    async def lookup(_ctx: RunContext[Deps], word: str) -> str:  # a tool written without ``chat_tool``
+        raise RuntimeError(f"{word} 查不了")
+
+    results: list[str] = []
+
+    def script(messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+        last = messages[-1]
+        results.extend(str(p.content) for p in last.parts if isinstance(p, ToolReturnPart))
+        steps = [
+            ToolCallPart("ws_read_file", {"path": "a.txt"}, tool_call_id="read"),
+            ToolCallPart("lookup", {"word": "协程"}, tool_call_id="lookup"),
+            TextPart("done"),
+        ]
+        return ModelResponse(parts=[steps[len(results)]])
+
+    agent = Agent(
+        FunctionModel(script),
+        deps_type=Deps,
+        tools=[Tool(lookup, takes_ctx=True)],
+        capabilities=[ToolFailures(), *sandbox_tools.capabilities()],
+    )
+    deps = run_ctx().deps
+    run = await agent.run("看一下", deps=deps, workspace=Unchosen({}))
+
+    assert run.output == "done"
+    assert results == ["[工具错误] 还没有选工作区，先用 open_workspace", "[工具错误] RuntimeError: 协程 查不了"]
+    assert deps.notes.errors == {"read", "lookup"}  # both read as failed calls in the record
 
 
 # --- how to work in the workspace ---------------------------------------------------

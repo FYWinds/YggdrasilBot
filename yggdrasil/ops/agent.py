@@ -14,6 +14,7 @@ from pydantic_ai.usage import UsageLimits
 from yggdrasil.agent.budget import ToolBudget
 from yggdrasil.agent.context import PRIVATE_BLOCK, BuiltContext, private_chat, quoted_message, trigger_message
 from yggdrasil.agent.deps import Deps, Handles, OpsState, QuotedMessage
+from yggdrasil.agent.tools.base import ToolFailures
 from yggdrasil.core.log import LOGGER
 from yggdrasil.delivery.send import send_text
 from yggdrasil.execution import recalls
@@ -190,7 +191,7 @@ async def run_ops(
                 ),
                 tools=ops_tools(deps),
                 name="ops",
-                capabilities=[executor.recorder, budget],
+                capabilities=[executor.recorder, budget, ToolFailures()],
                 retries=2,
             )
             prompt = await inline_images(

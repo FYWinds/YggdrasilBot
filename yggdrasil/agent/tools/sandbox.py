@@ -71,8 +71,8 @@ _RULES_HEAD = "[工作区的用法：这次对话只给这一次]"
 
 @dataclass
 class _HarnessAccounting(AbstractCapability[Deps]):
-    """Tool counts, wall time, metrics and the slow-tool reaction for harness tools, which bypass ``chat_tool``;
-    unlike it, their exceptions are re-raised, not turned into text."""
+    """Tool counts, wall time, metrics and the slow-tool reaction for harness tools, which bypass ``chat_tool``.
+    Their exceptions go on from here: the run's ``ToolFailures`` turns into text what the harness lets through."""
 
     async def wrap_tool_execute(
         self,
