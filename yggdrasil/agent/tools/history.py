@@ -26,13 +26,18 @@ async def _chat_lines(ctx: RunContext[Deps], msgs: "Sequence[MessageView]") -> l
 
 
 @chat_tool("search_history")
-async def search_history(ctx: RunContext[Deps], query: str, days: int | None = None, user_id: int | None = None) -> str:
-    """检索本群历史聊天记录和话题摘要（关键词+语义）。days 限定最近几天，user_id 限定发言人。"""
-    from yggdrasil.memory.search import find_by_qq_id, message_segments
+async def search_history(
+    ctx: RunContext[Deps], query: str = "", days: int | None = None, user_id: int | None = None
+) -> str:
+    """检索本群历史聊天记录和话题摘要（关键词+语义）。days 限定最近几天。user_id 是 QQ 号，限定和这个人有关的消息：
+    他说的、@ 他的、回复他的；只给 user_id 不给 query 时，按时间从新到旧列出这些消息。"""
+    from yggdrasil.memory.search import find_by_qq_id, message_segments, replied_to
     from yggdrasil.memory.search import search_history as _search
 
     if ctx.deps.group_id is None:
         raise ToolError("私聊里不能检索群历史")
+    if not query.strip() and user_id is None:
+        raise ToolError("query 和 user_id 至少给一个")
     since = None
     if days:
         since = datetime.now().astimezone() - timedelta(days=days)
@@ -48,14 +53,23 @@ async def search_history(ctx: RunContext[Deps], query: str, days: int | None = N
     )
     if not hits:
         return "没有找到相关记录"
-    ctx.deps.notes.messages(ctx.tool_call_id, [h.msg_id for h in hits if h.msg_id])
-    people = await people_for(ctx, [h.user_id for h in hits if h.user_id], [h.text for h in hits])
-    segments = await message_segments(ctx.deps.group_id, [h.msg_id for h in hits if h.msg_id])
+    ids = [h.msg_id for h in hits if h.msg_id]
+    ctx.deps.notes.messages(ctx.tool_call_id, ids)
+    replies = await replied_to(ctx.deps.group_id, ids)
+    people = await people_for(
+        ctx, [*(h.user_id for h in hits if h.user_id), *(r.user_id for r in replies.values())], [h.text for h in hits]
+    )
+    segments = await message_segments(ctx.deps.group_id, ids)
     out = []
     for h in hits:
         when = h.when.astimezone().strftime("%Y-%m-%d %H:%M") if h.when else ""
         ref = f"#{h.msg_id}" if h.msg_id else f"{h.kind}:{h.ref_id}"
-        who = f"{people.who(h.user_id, h.sender_name)}: " if h.user_id else ""
+        who = ""
+        if h.user_id:
+            who = people.who(h.user_id, h.sender_name)
+            if h.msg_id and (to := replies.get(h.msg_id)):
+                who += f" 回复 #{to.id} {people.who(to.user_id, to.sender_name, is_self=to.is_self)}"
+            who += ": "
         keys = ctx.deps.handles.register(segments.get(h.msg_id) or []) if h.msg_id else ""
         body = f"{who}{people.mentions(h.text)}{keys}"
         out.append(f"[{when}] ({ref})" + (f"\n{body}" if h.kind == "chunk" else f" {body}"))

@@ -28,6 +28,7 @@ from yggdrasil.delivery.forward import send_forward
 from yggdrasil.ingest.writer import IncomingMessage
 from yggdrasil.pipeline.record import Meta
 from yggdrasil.qq.model import Sent
+from yggdrasil.qq.segments import mention as mention_seg
 from yggdrasil.qq.segments import text as text_seg
 from yggdrasil.schema import BotReply, Section, SourceRef
 from yggdrasil.settings import ContextSettings, InteractionSettings, Settings
@@ -286,6 +287,56 @@ async def test_search_history_keeps_message_hits_a_chunk_does_not_show_whole(his
     assert f"#{pic}" in result
     assert "img#" in result
     assert f"#{short}" in result
+
+
+async def test_search_history_without_a_query_lists_what_involves_a_person_newest_first(history: None) -> None:
+    # The prod case: "what was my third-last message" took three searches with made-up keywords.
+    now = datetime.now(UTC)
+    asked = await insert_message(
+        GROUP, "谁用过 nix", user_id=20003, sender_name="小李", sent_at=now - 30 * MINUTE, qq_message_id=31
+    )
+    await _message("无关的一句", ago=25 * MINUTE, qq=32)
+    answer = await insert_message(
+        GROUP,
+        "我用过",
+        user_id=20002,
+        sender_name="老王",
+        sent_at=now - 20 * MINUTE,
+        qq_message_id=33,
+        reply_to_qq_id=31,
+    )
+
+    lines = str(await search_history(_ctx(), user_id=20003)).split("\n")
+
+    assert len(lines) == 2
+    assert f"(#{answer}) 老王(20002) 回复 #{asked} 小李(20003): 我用过" in lines[0]
+    assert f"(#{asked}) 小李(20003): 谁用过 nix" in lines[1]
+    assert "至少给一个" in str(await search_history(_ctx()))
+
+
+async def test_search_history_for_a_person_keeps_only_the_chunks_with_a_message_involving_them(
+    history: None, search_space: int
+) -> None:
+    at = await insert_message(
+        GROUP,
+        "@小李 泰山见",
+        user_id=20002,
+        sent_at=datetime.now(UTC) - 240 * MINUTE,
+        segments=[mention_seg(20003), text_seg(" 泰山见")],
+    )
+    involving = await _chunk(
+        search_space, f"{_chat(1, '@小李 泰山见')}\n{_chat(2, '泰山几点集合')}", 0.5, ago=230 * MINUTE, msgs=(at, at)
+    )
+    other = await _message("泰山门票", ago=100 * MINUTE)
+    unrelated = await _chunk(
+        search_space, f"{_chat(1, '泰山门票')}\n{_chat(2, '泰山要预约')}", 0.5, ago=90 * MINUTE, msgs=(other, other)
+    )
+
+    result = str(await search_history(_ctx(), "泰山", user_id=20003))
+
+    assert f"chunk:{involving}" in result
+    assert f"chunk:{unrelated}" not in result
+    assert "泰山门票" not in result
 
 
 # --- recent_chat ------------------------------------------------------------------------------------

@@ -25,6 +25,7 @@ async def insert_message(
     sent_at: datetime | None = None,
     qq_message_id: int = 1,
     segments: list[dict[str, Any]] | None = None,
+    reply_to_qq_id: int | None = None,
     recalled: bool = False,
 ) -> int:
     """Store a chat message (by default a text message sent now); its row id."""
@@ -34,6 +35,7 @@ async def insert_message(
             group_id=group_id,
             user_id=user_id,
             qq_message_id=qq_message_id,
+            reply_to_qq_id=reply_to_qq_id,
             sender_name=sender_name,
             plain_text=text,
             segments=segments if segments is not None else [text_seg(text)] if text else [],

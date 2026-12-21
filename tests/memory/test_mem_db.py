@@ -18,6 +18,8 @@ from yggdrasil.db.models import Message, PipelineState, Topic, TopicMessage, Use
 from yggdrasil.db.session import get_session
 from yggdrasil.memory import glossary, llm, privacy, profiles, search, topics
 from yggdrasil.memory.topics import archive_closed, consolidate_group
+from yggdrasil.qq.segments import mention as mention_seg
+from yggdrasil.qq.segments import text as text_seg
 
 pytestmark = pytest.mark.db
 
@@ -75,6 +77,42 @@ async def test_search_history_bm25_scoping(insert: Insert) -> None:
     found = await search.find_by_qq_id(SEARCH_GROUP, recent[1].qq_message_id)
     assert found is not None
     assert found.id == sunrise
+
+
+async def test_search_history_for_a_person_covers_what_mentions_and_replies_to_them(insert: Insert) -> None:
+    m, now = timedelta(minutes=1), datetime.now(UTC)
+
+    async def say(user_id: int, text: str, ago: timedelta, qq: int, *, at: int = 0, reply: int | None = None) -> int:
+        segments = [mention_seg(at), text_seg(text)] if at else None
+        return await insert_message(
+            SEARCH_GROUP,
+            text,
+            user_id=user_id,
+            sent_at=now - ago,
+            qq_message_id=qq,
+            segments=segments,
+            reply_to_qq_id=reply,
+        )
+
+    await say(1, "很久以前也去过泰山", timedelta(days=30), 7009)
+    said = await say(1, "泰山我去过两次", 50 * m, 7001)
+    mentioned = await say(2, "@老王 泰山好玩吗", 40 * m, 7002, at=1)
+    replied = await say(3, "泰山人太多了", 30 * m, 7003, reply=7001)
+    await say(3, "泰山门票涨价了", 20 * m, 7004)
+    await say(2, "@小李 泰山见", 15 * m, 7005, at=3)
+    await say(3, "泰山下雪了", 12 * m, 7006, reply=7002)
+    # QQ ids repeat over time: 7009 from a month ago is not what this one replies to.
+    await say(3, "泰山的日出", 10 * m, 7010, reply=7009)
+    lunch = await say(1, "中午吃什么", 5 * m, 7007)
+
+    hits = await search.search_history(SEARCH_GROUP, "泰山", user_id=1, since=now - timedelta(days=1))
+    assert {h.msg_id for h in hits} == {said, mentioned, replied}
+
+    newest = await search.search_history(SEARCH_GROUP, "", user_id=1, since=now - timedelta(days=1))
+    assert [h.msg_id for h in newest] == [lunch, replied, mentioned, said]
+    capped = await search.search_history(SEARCH_GROUP, "", user_id=1, until=now - 6 * m, top_k=2)
+    assert [h.msg_id for h in capped] == [replied, mentioned]
+    assert await search.search_history(SEARCH_GROUP, "") == []
 
 
 def _segmenting_model(bogus_topic: int) -> FunctionModel:
