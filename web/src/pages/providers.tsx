@@ -37,7 +37,7 @@ import {
   Field,
   FormDialog,
   Hint,
-  JsonEditor,
+  JsonObjectEditor,
   OptionSelect,
   PageHeader,
   PendingButton,
@@ -51,7 +51,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { queryClient } from "@/lib/api";
-import { fmtTime, isPlainObject } from "@/lib/format";
+import { fmtTime } from "@/lib/format";
 
 function probeToast(p: ProviderProbe) {
   if (p.ok) toast.success("连通", { description: `耗时 ${p.latency_ms}ms，${p.model_count ?? 0} 个模型` });
@@ -271,11 +271,11 @@ function ProviderDialog({ provider, onClose }: { provider: ProviderOut | null; o
         }
       />
       <Field label="额外请求头" hint='JSON 对象，例如 {"X-Foo": "bar"}'>
-        <JsonEditor
+        <JsonObjectEditor
           rows={3}
           value={form.headers}
           onValidityChange={setHeadersValid}
-          onChange={(v) => isPlainObject(v) && setForm({ ...form, headers: v as Record<string, string> })}
+          onChange={(v) => setForm({ ...form, headers: v as Record<string, string> })}
         />
       </Field>
       <Field label="启用" orientation="horizontal">

@@ -18,7 +18,7 @@ import {
   Field,
   FormDialog,
   Hint,
-  JsonEditor,
+  JsonObjectEditor,
   Meta,
   NumberInput,
   OptionSelect,
@@ -31,7 +31,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { fmtTime, isPlainObject } from "@/lib/format";
+import { fmtTime } from "@/lib/format";
 
 const TASK_LABELS: Record<string, string> = {
   chat: "对话",
@@ -258,11 +258,11 @@ function RouteDialog({
             : "temperature、max_tokens、top_p、timeout、seed、extra_body…"
         }
       >
-        <JsonEditor
+        <JsonObjectEditor
           rows={5}
           value={form.params}
           onValidityChange={setParamsValid}
-          onChange={(v) => isPlainObject(v) && setForm({ ...form, params: v })}
+          onChange={(v) => setForm({ ...form, params: v })}
         />
       </Field>
       <div className={image ? "hidden" : "grid grid-cols-3 gap-3"}>

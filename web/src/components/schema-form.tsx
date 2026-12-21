@@ -180,6 +180,16 @@ export function SchemaInput({
     const list = Array.isArray(value) ? value.map(String) : [];
     if (items.enum) return <MultiToggle id={id} options={items.enum.map(String)} value={list} onChange={onChange} />;
     if (typeOf(items) === "string") return <TagInput id={id} value={list} onChange={onChange} />;
+    if (typeOf(items) === "integer") {
+      return (
+        <TagInput
+          id={id}
+          value={list}
+          placeholder="输入数字后回车添加"
+          onChange={(v) => onChange(v.filter((t) => /^-?\d+$/.test(t)).map(Number))}
+        />
+      );
+    }
   }
   if (type === "object" && typeof s.additionalProperties === "object") {
     return <MapEditor schema={s.additionalProperties} root={root} value={value} onChange={onChange} />;

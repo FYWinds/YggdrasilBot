@@ -62,7 +62,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { errorMessage } from "@/lib/api";
-import { fmtJson, parseJson, stableJson } from "@/lib/format";
+import { fmtJson, isPlainObject, parseJson, stableJson } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 export function PageHeader({ title, description, actions }: { title: string; description?: ReactNode; actions?: ReactNode }) {
@@ -442,23 +442,42 @@ export function MultiToggle({
   );
 }
 
-/** JSON textarea. Calls onChange only with valid JSON; shows the parse error otherwise. */
-export function JsonEditor({
-  id,
-  value,
-  onChange,
-  rows = 8,
-  onValidityChange,
-  resetKey = 0,
-}: {
+type JsonEditorProps = {
   id?: string;
   value: unknown;
   onChange: (v: unknown) => void;
+  /** Why valid JSON is still not usable here, or null. */
+  check?: (v: unknown) => string | null;
   rows?: number;
   onValidityChange?: (valid: boolean) => void;
   /** Increment to force-reset the editor text to `value` even when `value` itself didn't change (e.g. after invalid edits). */
   resetKey?: number;
-}) {
+};
+
+/** `JsonEditor` for a value that must be an object: anything else shows as an error and never reaches onChange. */
+export function JsonObjectEditor({
+  onChange,
+  ...props
+}: Omit<JsonEditorProps, "onChange" | "check"> & { onChange: (v: Record<string, unknown>) => void }) {
+  return (
+    <JsonEditor
+      {...props}
+      check={(v) => (isPlainObject(v) ? null : "需要是对象，例如 {\"键\": \"值\"}")}
+      onChange={(v) => isPlainObject(v) && onChange(v)}
+    />
+  );
+}
+
+/** JSON textarea. Calls onChange only with valid JSON that passes `check`; shows the error otherwise. */
+export function JsonEditor({
+  id,
+  value,
+  onChange,
+  check,
+  rows = 8,
+  onValidityChange,
+  resetKey = 0,
+}: JsonEditorProps) {
   const [text, setText] = useState(() => fmtJson(value ?? {}));
   const [error, setError] = useState<string | null>(null);
   const canonical = stableJson(value ?? {});
@@ -483,9 +502,10 @@ export function JsonEditor({
         onChange={(e) => {
           setText(e.target.value);
           const parsed = parseJson(e.target.value);
-          setError(parsed.ok ? null : parsed.error);
-          onValidityChange?.(parsed.ok);
-          if (parsed.ok) onChange(parsed.value);
+          const problem = parsed.ok ? (check?.(parsed.value) ?? null) : parsed.error;
+          setError(problem);
+          onValidityChange?.(problem === null);
+          if (parsed.ok && problem === null) onChange(parsed.value);
         }}
       />
       {error && <FieldError>JSON 无效：{error}</FieldError>}
