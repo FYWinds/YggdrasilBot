@@ -16,7 +16,7 @@ from nonebot.adapters import Bot, Event
 from nonebot.message import event_preprocessor
 from nonebot.plugin import PluginMetadata
 
-from yggdrasil.backfill import request_backfill
+from yggdrasil.backfill import keep_quoted, request_backfill
 from yggdrasil.core.inflight import spawn as _spawn
 from yggdrasil.core.log import LOGGER
 from yggdrasil.core.metrics import INVOCATIONS, TRIGGERS_MATCHED
@@ -92,6 +92,13 @@ async def dispatch(qq: QQ, incoming: Incoming) -> Resolved | None:
     if group_id is not None:
         if not snap.group_enabled(group_id):
             return None
+        if incoming.reply_from_quote and incoming.reply is not None:
+            # Before the message itself, so the two are stored in the order they were said. A failure costs only
+            # the quoted message: this one is stored either way.
+            try:
+                await keep_quoted(group_id, incoming.reply, incoming.self_id)
+            except Exception as e:
+                LOGGER.warning("keeping quoted message {} failed: {!r}", incoming.reply.message_id, e)
         WRITER.submit(
             IncomingMessage(
                 group_id=group_id,

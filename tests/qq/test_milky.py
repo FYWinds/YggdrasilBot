@@ -278,6 +278,37 @@ async def test_a_group_message_with_a_reply_and_a_mention_of_the_bot() -> None:
         Sender(OWNER, "群主", "owner"),
         [{"type": "reply", "data": {"message_id": 3414}}, seg.text("这是无栈协程吧")],
     )
+    assert not msg.reply_from_quote
+
+
+async def test_a_quoted_message_yogurt_does_not_have_is_read_from_the_reply_itself() -> None:
+    # Yogurt never delivered the quoted message and cannot fetch it (-404 Message not found); the reply to it carries
+    # who said it, when and what.
+    class _Missing:
+        async def get_message(self, **_: Any) -> IncomingMessage:
+            raise ActionFailed(status="failed", retcode=-404, message="Message not found")
+
+    event = _event(PAYLOADS["message_receive"])
+    await _check_reply(cast(MilkyBot, _Missing()), event)
+    _check_at_me(cast(MilkyBot, _Missing()), event)
+    qq, _ = _qq()
+
+    msg = await qq.incoming(event)
+
+    assert msg is not None
+    assert msg.reply is not None
+    assert msg.reply_from_quote
+    quoted = msg.reply
+    assert (quoted.message_id, quoted.seq, quoted.group_id, quoted.sender, quoted.time, quoted.segments) == (
+        3415,
+        3415,
+        GROUP,
+        Sender(OWNER, ""),
+        1793323573,
+        [seg.text("这是无栈协程吧")],
+    )
+    # The adapter strips nothing around a quote it could not fetch; routing strips the text itself.
+    assert (msg.text.strip(), msg.to_me) == ("解释一下", True)
 
 
 async def test_a_mention_of_the_bot_inside_the_text_is_addressed_to_it() -> None:

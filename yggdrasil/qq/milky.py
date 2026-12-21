@@ -3,7 +3,8 @@
 Every action goes through ``bot.call_api(action, _raw=True, ...)`` (``Adapter._call_api``): plain JSON in and out,
 so segments stay dicts and ``qq.hooks`` sees each action under its Milky name. Events are the adapter's own
 (``nonebot.adapters.milky.event``); its message events arrive with the quoted message already fetched
-(``event.reply``) and a leading or trailing @bot stripped from ``event.message``.
+(``event.reply``; when Yogurt has no such message, ``_carried`` takes it from the reply segment) and a leading or
+trailing @bot stripped from ``event.message``.
 """
 
 import base64
@@ -239,6 +240,26 @@ def message_of(raw: dict[str, Any]) -> Message:
     )
 
 
+def _carried(event: MessageEvent, group_id: int | None) -> Message | None:
+    """The quoted message as the reply segment itself carries it (sender, time, content; no name), for when the
+    adapter could not fetch it: Yogurt never delivered that message and answers ``get_message`` with -404 (prod,
+    2026-12: about two messages a day in a busy group). None: no quote, or one that carries only the sequence."""
+    for s in event.original_message:
+        d: dict[str, Any] = dict(s.data)
+        if s.type != "reply" or "sender_id" not in d:
+            continue
+        seq = int(d["message_seq"])
+        return Message(
+            message_id=seq,
+            group_id=group_id,
+            sender=Sender(int(d["sender_id"]), str(d.get("sender_name") or "")),
+            time=int(d.get("time") or 0),
+            segments=incoming_segments([{"type": q.type, "data": q.data} for q in d["segments"]]),
+            seq=seq if group_id is not None else None,
+        )
+    return None
+
+
 def _muted_until(value: Any) -> int | None:
     """A member's mute end (epoch seconds) while it lasts; None when not muted (missing, 0 or already over)."""
     end = int(value or 0)
@@ -360,6 +381,8 @@ class MilkyQQ(QQ):
         # The message as sent. Not ``event.data.segments``: the adapter's @bot and reply stripping edits the text
         # dicts it shares with them in place; ``original_message`` is a copy taken before that.
         segments = incoming_segments([{"type": s.type, "data": s.data} for s in event.original_message])
+        fetched = event.reply
+        reply = message_of(fetched.model_dump(mode="json")) if fetched is not None else _carried(event, m.group_id)
         return Incoming(
             message_id=m.message_id,
             group_id=m.group_id,
@@ -370,7 +393,8 @@ class MilkyQQ(QQ):
             self_id=event.self_id,
             text=event.get_plaintext(),
             to_me=event.to_me or _mentions(segments, event.self_id),
-            reply=message_of(event.reply.model_dump(mode="json")) if event.reply is not None else None,
+            reply=reply,
+            reply_from_quote=fetched is None and reply is not None,
             protocol="milky",
         )
 

@@ -1,7 +1,8 @@
-"""Importing a group's history (``yggdrasil.backfill``): what is stored already is told apart page by page."""
+"""Importing a group's history (``yggdrasil.backfill``): what is stored already is told apart page by page. And a
+message the bot knows only from the quote in a reply to it."""
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -10,12 +11,15 @@ from sqlalchemy import select
 
 from tests.support.db import insert_message, purge_groups
 from tests.support.groups import fresh_group
-from tests.support.qq import FakeQQ
+from tests.support.plugin import load_plugin
+from tests.support.qq import FakeQQ, incoming
 from yggdrasil import backfill
 from yggdrasil.db.models import Message as StoredMessage
 from yggdrasil.db.session import get_session
+from yggdrasil.ingest.writer import WRITER
 from yggdrasil.qq import segments as seg
 from yggdrasil.qq.model import Message, Sender
+from yggdrasil.runtime import GroupInfo
 
 GROUP, SELF, MEMBER = fresh_group(), 10001, 20001
 
@@ -63,6 +67,57 @@ async def test_only_what_is_missing_is_imported(group: int, monkeypatch: pytest.
     async with get_session() as s:
         rows = await s.scalars(select(StoredMessage.plain_text).where(StoredMessage.group_id == group))
         assert sorted(rows) == sorted(["早就存了", "很久以前", "新的，和旧消息撞了号", "新的"])
+
+
+@pytest.mark.db
+async def test_a_message_known_only_from_a_quote_is_stored_once(group: int) -> None:
+    now = datetime.now(UTC).replace(microsecond=0)
+    minute = timedelta(minutes=1)
+    await insert_message(group, "收到过的", user_id=MEMBER, sent_at=now - 2 * minute, qq_message_id=201)
+
+    assert not await backfill.keep_quoted(group, _said(201, now - 2 * minute, "收到过的"), SELF)
+    assert await backfill.keep_quoted(group, _said(202, now - minute, "没收到的"), SELF)
+    assert not await backfill.keep_quoted(group, _said(202, now - minute, "没收到的"), SELF)  # the next reply to it
+    # Someone quoting an old message says nothing about a gap in what the bot has.
+    assert not await backfill.keep_quoted(group, _said(150, now - timedelta(days=30), "很久以前的"), SELF)
+
+    await WRITER.flush()
+    async with get_session() as s:
+        rows = await s.scalars(select(StoredMessage.plain_text).where(StoredMessage.group_id == group))
+        assert sorted(rows) == sorted(["收到过的", "没收到的"])
+
+
+@pytest.mark.db
+async def test_a_reply_brings_the_message_it_quotes_into_the_history_ahead_of_itself(
+    group: int, snapshot: Callable[..., Any]
+) -> None:
+    # Prod, 2026-12-22: QQ's endpoint never delivered a message with a link; "review this" in reply to it found
+    # nothing to review, though the reply itself carried the link.
+    plugin = load_plugin()
+    snapshot(groups={group: GroupInfo(group, "g", True, {})})
+    now = datetime.now(UTC).replace(microsecond=0)
+    quoted = _said(301, now - timedelta(minutes=1), "https://example.com/pull/38")
+    said = incoming(
+        [seg.reply(301), seg.text("看一下这个")],
+        group_id=group,
+        user_id=MEMBER,
+        self_id=SELF,
+        message_id=305,
+        reply=quoted,
+        time=int(now.timestamp()),
+    )
+    said.reply_from_quote = True
+
+    await plugin.dispatch(FakeQQ({}, self_id=SELF), said)
+
+    await WRITER.flush()
+    async with get_session() as s:
+        rows = await s.execute(
+            select(StoredMessage.qq_message_id, StoredMessage.plain_text, StoredMessage.reply_to_qq_id)
+            .where(StoredMessage.group_id == group)
+            .order_by(StoredMessage.id)
+        )
+        assert [tuple(r) for r in rows] == [(301, "https://example.com/pull/38", None), (305, "看一下这个", 301)]
 
 
 async def test_a_backfill_that_dies_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
