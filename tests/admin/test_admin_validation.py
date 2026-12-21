@@ -260,6 +260,10 @@ async def test_search_provider_key_rules_and_default_endpoint(
         assert row["api_key_masked"] == f"…{secret[-4:]}"
         assert row["monthly_limit"] == 1300
         assert secret not in listed.text
+        # The key does not follow the source to another host, unless it is given again.
+        moved = {"name": name, "kind": "exa", "base_url": "https://evil.example.net"}
+        assert (await client.put(f"/api/search-providers/{sid}", json=moved)).status_code == 422
+        assert (await client.put(f"/api/search-providers/{sid}", json={**moved, "api_key": secret})).status_code == 200
     finally:
         async with get_session() as s:
             await s.execute(delete(SearchProvider).where(SearchProvider.id == sid))

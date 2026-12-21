@@ -39,6 +39,8 @@ async def provider_add(args: argparse.Namespace) -> None:
         if p is None:
             p = Provider(name=args.name, base_url=args.base_url)
             c.session.add(p)
+        elif p.api_key_enc and not key and providers_store.other_host(p.base_url, args.base_url):
+            raise SystemExit("the stored key does not follow to another host: pass --key-env")
         p.base_url = args.base_url.rstrip("/")
         p.api_format = args.format
         if key:

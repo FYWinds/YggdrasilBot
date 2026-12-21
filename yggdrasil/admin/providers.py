@@ -3,7 +3,6 @@ capabilities; and the list of models the capability catalog leaves out (twins)."
 
 from datetime import UTC, datetime
 from typing import Literal
-from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter
@@ -18,7 +17,7 @@ from yggdrasil.db.models import Provider, SettingsDoc
 from yggdrasil.db.session import get_session
 from yggdrasil.llm.balance import BalanceError, BalanceOut, BalanceUnsupported, fetch_balance
 from yggdrasil.llm.catalog import Catalog, ManualCaps, ModelCaps, load_catalog
-from yggdrasil.stores.providers import TWINS_KEY, ProviderProbe, apply_caps, fetch_models, load_twins
+from yggdrasil.stores.providers import TWINS_KEY, ProviderProbe, apply_caps, fetch_models, load_twins, other_host
 
 router = APIRouter(prefix="/providers", tags=["providers"])
 catalog_router = APIRouter(prefix="/model-catalog", tags=["providers"])
@@ -86,15 +85,9 @@ def _out(p: Provider) -> ProviderOut:
     )
 
 
-def _origin(url: str) -> tuple[str, str]:
-    parsed = urlsplit(url.strip())
-    return parsed.scheme.lower(), parsed.netloc.lower()
-
-
 def _apply(p: Provider, body: ProviderIn) -> None:
     new_url = body.base_url.strip().rstrip("/")
-    # M29: changing base_url's scheme/host must not silently forward an existing write-only key to a new host.
-    if p.id is not None and _origin(p.base_url) != _origin(new_url):
+    if p.id is not None and other_host(p.base_url, new_url):
         if p.api_key_enc and not (body.api_key or body.clear_api_key):
             raise unprocessable("修改 base_url 的域名或协议时，请重新填写或清空 api_key")
         if p.balance_key_enc and not (body.balance_key or body.clear_balance_key):

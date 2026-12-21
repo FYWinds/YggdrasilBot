@@ -3,6 +3,7 @@
 import time
 from collections.abc import Sequence
 from typing import Any, cast
+from urllib.parse import urlsplit
 
 import httpx
 from pydantic import BaseModel
@@ -15,6 +16,17 @@ from yggdrasil.llm.catalog import DEFAULT_TWINS, MANUAL_PREFIX, Catalog, ManualC
 
 # ``settings`` row holding the console's twin list: ``{"twins": [[part of a model id, its stand-in], ...]}``.
 TWINS_KEY = "llm.twins"
+
+
+def _origin(url: str) -> tuple[str, str]:
+    parsed = urlsplit(url.strip())
+    return parsed.scheme.lower(), parsed.netloc.lower()
+
+
+def other_host(old_url: str, new_url: str) -> bool:
+    """Whether an address change moves to another host or scheme. A stored key must not follow it there: whoever
+    changes the address could not read the key, and the new host would."""
+    return _origin(old_url) != _origin(new_url)
 
 
 class ProviderProbe(BaseModel):
