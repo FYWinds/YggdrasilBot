@@ -13,6 +13,8 @@ from yggdrasil.qq import segments as seg
 from yggdrasil.qq.client import QQ
 from yggdrasil.qq.model import Dropped, QQError, Unconfirmed
 from yggdrasil.qq.segments import Segment
+from yggdrasil.qq.state import identity, should_quote
+from yggdrasil.settings import Settings
 from yggdrasil.transcript.notes import Blob, blob_id
 from yggdrasil.transcript.store import store_blobs
 
@@ -83,6 +85,30 @@ async def send_text(
     else:
         await private.keep(user_id, text, is_self=True, message_id=message_id)
     return message_id
+
+
+async def send_reply_text(
+    qq: QQ,
+    *,
+    group_id: int | None,
+    user_id: int,
+    trigger_message_id: int,
+    settings: Settings,
+    text: str,
+    allow_quote: bool = True,
+) -> None:
+    """A line to whoever sent ``trigger_message_id``: quoting it where the settings say a reply quotes."""
+    ident = await identity(qq)
+    quote = allow_quote and should_quote(group_id, trigger_message_id, settings.interaction.quote_reply)
+    await send_text(
+        qq,
+        group_id=group_id,
+        user_id=user_id,
+        reply_to=trigger_message_id if quote else None,
+        text=text,
+        self_id=ident.self_id,
+        nickname=ident.nickname,
+    )
 
 
 # Uploading a picture can take QQ well over the adapter's 30 s api_timeout.

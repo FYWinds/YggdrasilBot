@@ -25,7 +25,7 @@ from yggdrasil.core.log import LOGGER
 from yggdrasil.core.metrics import INVOCATION_ACK_LATENCY, INVOCATION_DURATION, INVOCATIONS
 from yggdrasil.core.telemetry import TRACER, current_trace_id
 from yggdrasil.delivery.notify import notify_admins
-from yggdrasil.delivery.send import react
+from yggdrasil.delivery.send import react, send_reply_text
 from yggdrasil.execution import recalls, record
 from yggdrasil.llm.errors import describe
 from yggdrasil.llm.registry import ResolvedModel
@@ -49,6 +49,7 @@ class RunPorts:
 
     moderate: Callable[..., Awaitable[Verdict]] = moderate
     react: Callable[..., Awaitable[None]] = react
+    say: Callable[..., Awaitable[None]] = send_reply_text
     start_row: Callable[..., Awaitable[UUID]] = record.start_row
     progress_row: Callable[..., Awaitable[None]] = record.progress_row
     finish_row: Callable[..., Awaitable[None]] = record.finish_row
@@ -77,7 +78,7 @@ class RunSpec[R]:
 
 @dataclass(slots=True)
 class RunOutcome[R]:
-    kind: Literal["ok", "recalled", "blocked_input"]
+    kind: Literal["ok", "stopped", "blocked_input"]
     input_verdict: Verdict
     result: AgentRunResult[R] | None = None
 
@@ -86,6 +87,20 @@ def _cancelling() -> bool:
     """Whether the running task itself is being cancelled."""
     task = asyncio.current_task()
     return task is not None and task.cancelling() > 0
+
+
+_running: dict[UUID, "RunExecutor"] = {}  # the runs of this process that have an invocation row, until they end
+
+
+def stop(invocation_id: UUID, why: str, notice: str | None = None) -> bool:
+    """Tell the run of ``invocation_id`` to stop, as a recall of its trigger does: what it is doing is cancelled and
+    no answer goes out (one already on its way still does); ``notice`` goes to the asker instead. False: no such run
+    in this process."""
+    executor = _running.get(invocation_id)
+    if executor is None:
+        return False
+    executor.watch.mark(why, notice)
+    return True
 
 
 class RunExecutor:
@@ -174,6 +189,8 @@ class RunExecutor:
                 self.meta.total_s = self.elapsed()
                 INVOCATIONS.add(1, {"handler": self.record_handler, "outcome": status})
                 INVOCATION_DURATION.record(self.meta.total_s, {"handler": self.record_handler})
+                if self.invocation_id is not None:
+                    _running.pop(self.invocation_id, None)
                 if not self._finished:
                     await self.finish(status, error)
                 if on_cleanup is not None:
@@ -186,11 +203,11 @@ class RunExecutor:
         return status
 
     async def execute[R](self, spec: RunSpec[R]) -> RunOutcome[R]:
-        """Run ``spec.agent`` next to optional input moderation, honouring trigger recalls."""
+        """Run ``spec.agent`` next to optional input moderation, honouring a stop (recall of the trigger, console)."""
         skipped = Verdict("input", "Skipped", 0.0)
-        if self.watch.recalled:
-            await self.recalled()
-            return RunOutcome("recalled", skipped)
+        if self.watch.stopped:
+            await self.stopped()
+            return RunOutcome("stopped", skipped)
         deps, model = spec.deps, spec.model
         run_usage = RunUsage()
         run_stats = RunStats()
@@ -229,7 +246,7 @@ class RunExecutor:
             else:
                 result = await agent_task
         except asyncio.CancelledError:
-            if not self.watch.recalled or _cancelling():
+            if not self.watch.stopped or _cancelling():
                 raise
         finally:
             for t in (agent_task, input_task):
@@ -240,9 +257,9 @@ class RunExecutor:
             self.account(model.label, run_usage, deps, run_stats)
             await self.ports.close_bridge(deps)
 
-        if self.watch.recalled:
-            await self.recalled()
-            return RunOutcome("recalled", v_in)
+        if self.watch.stopped:
+            await self.stopped()
+            return RunOutcome("stopped", v_in)
 
         if blocked is not None:
             await self.status_react(self.settings.interaction.review_emoji)
@@ -266,6 +283,7 @@ class RunExecutor:
             request_text=request_text,
             trace_id=self.meta.trace_id,
         )
+        _running[self.invocation_id] = self
         return self.invocation_id
 
     async def save_verdict(self, v: Verdict) -> None:
@@ -290,10 +308,23 @@ class RunExecutor:
             except Exception:
                 LOGGER.warning("token billing failed after finishing invocation {}", self.invocation_id)
 
-    async def recalled(self, **extra: object) -> str:
-        """The trigger message was recalled before the answer went out: stop, send nothing."""
-        LOGGER.info("{} trigger {} recalled; run stopped", self.handler, self.trigger_message_id)
-        await self.finish("cancelled", "原消息已撤回", **extra)
+    async def stopped(self, **extra: object) -> str:
+        """The run was told to stop before the answer went out (its trigger was recalled, an admin stopped it): no
+        answer, and the asker hears of it when there is something to tell."""
+        LOGGER.info("{} run of trigger {} stopped: {}", self.handler, self.trigger_message_id, self.watch.stopped)
+        if self.watch.notice:
+            try:
+                await self.ports.say(
+                    self.qq,
+                    group_id=self.group_id,
+                    user_id=self.user_id,
+                    trigger_message_id=self.trigger_message_id,
+                    settings=self.settings,
+                    text=self.watch.notice,
+                )
+            except Exception:
+                LOGGER.exception("telling the asker that the run was stopped failed")
+        await self.finish("cancelled", self.watch.stopped, **extra)
         return "cancelled"
 
     @staticmethod

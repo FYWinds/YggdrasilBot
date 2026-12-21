@@ -5978,6 +5978,36 @@ export type GetInvocationResponses = {
 
 export type GetInvocationResponse = GetInvocationResponses[keyof GetInvocationResponses];
 
+export type StopInvocationData = {
+    body?: never;
+    path: {
+        /**
+         * Invocation Id
+         */
+        invocation_id: string;
+    };
+    query?: never;
+    url: '/invocations/{invocation_id}/stop';
+};
+
+export type StopInvocationErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type StopInvocationError = StopInvocationErrors[keyof StopInvocationErrors];
+
+export type StopInvocationResponses = {
+    /**
+     * Successful Response
+     */
+    200: Ok;
+};
+
+export type StopInvocationResponse = StopInvocationResponses[keyof StopInvocationResponses];
+
 export type GetInvocationTranscriptData = {
     body?: never;
     path: {

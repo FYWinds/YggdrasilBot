@@ -208,7 +208,7 @@ async def run_ops(
                     mod_text=None,
                 )
             )
-            if outcome.kind == "recalled":
+            if outcome.kind == "stopped":
                 return "cancelled"
             assert outcome.result is not None
             reply = outcome.result.output

@@ -91,6 +91,7 @@ class TranscriptRecorder(AbstractCapability[Any]):
     cuts: dict[int, str] = field(default_factory=dict)  # why an answer was ended early, by its place in ``spans``
     writing: InFlight | None = None  # the model request being answered right now
     noting: list[str] = field(default_factory=list)  # what the route's earlier models fail with during it
+    unfinished: ModelResponse | None = None  # what the model had written when its last request was cut off
     on_change: Callable[[], None] | None = None
 
     def _changed(self) -> None:
@@ -105,8 +106,11 @@ class TranscriptRecorder(AbstractCapability[Any]):
         self._changed()
         watch = self.writing = InFlight(self._changed)
         noted = self.noting = []
+        self.unfinished = None
+        answered = False
         try:
             response = await handler(request_context)
+            answered = True
         except asyncio.CancelledError:
             raise
         except Exception as e:
@@ -116,6 +120,8 @@ class TranscriptRecorder(AbstractCapability[Any]):
         finally:
             self.writing = None
             sent.fallbacks = list(noted)
+            if not answered and watch.response is not None:
+                self.unfinished = watch.response.get()
         if watch.cut:
             self.cuts[len(self.spans)] = watch.cut
         self.spans.append((started, time.time()))
@@ -261,11 +267,20 @@ def _response(
     )
 
 
-def _so_far(recorder: TranscriptRecorder, notes: TraceNotes) -> Entry | None:
-    """The answer the model is writing right now, as far as it has come; None before its first part."""
-    stream = recorder.writing.response if recorder.writing else None
-    answer = stream.get() if stream is not None else None
-    return _response(answer, None, notes, notes.full, partial=True) if answer and answer.parts else None
+UNFINISHED = "没写完"  # ``finish`` of an answer whose request was cut off (cancelled, failed) while it was written
+
+
+def _so_far(recorder: TranscriptRecorder, notes: TraceNotes, *, live: bool) -> Entry | None:
+    """The answer of the request that has not ended, as far as it came: being written right now (``live`` only), or
+    left behind by a request that was cut off. None: nothing of it."""
+    stream = recorder.writing.response if live and recorder.writing else None
+    answer = stream.get() if stream is not None else recorder.unfinished
+    if answer is None or not answer.parts:
+        return None
+    entry = _response(answer, None, notes, notes.full, partial=True)
+    if stream is None:
+        entry.partial, entry.finish = None, UNFINISHED
+    return entry
 
 
 def _tool_entry(
@@ -417,7 +432,7 @@ def _conversation(recorder: TranscriptRecorder, notes: TraceNotes, *, live: bool
         out.append(entry)
     if len(recorder.requests) > responses:  # sent and not answered: still waiting, or it failed
         out += _request_entries(recorder.requests[-1], shown, answered=False)
-        if live and (so_far := _so_far(recorder, notes)) is not None:
+        if (so_far := _so_far(recorder, notes, live=live)) is not None:
             out.append(so_far)
     if recorder.failure:
         when, error = recorder.failure

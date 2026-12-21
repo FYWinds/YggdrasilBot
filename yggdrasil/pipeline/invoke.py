@@ -72,7 +72,7 @@ async def run(qq: QQ, incoming: Incoming, resolved: Resolved, handler: Handler, 
                     INVOCATIONS.add(1, {"handler": handler, "outcome": "busy"})
                     await react(qq, group_id, message_id, settings.interaction.ratelimited_emoji)
                     return
-                if watch.recalled:
+                if watch.stopped:
                     LOGGER.info("{} request recalled while queued user={} group={}", handler, user_id, group_id)
                     INVOCATIONS.add(1, {"handler": handler, "outcome": "cancelled"})
                     return

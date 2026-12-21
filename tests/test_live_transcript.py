@@ -21,7 +21,7 @@ from yggdrasil.moderation.guard import Verdict
 from yggdrasil.pipeline import invoke, record
 from yggdrasil.qq.model import Login
 from yggdrasil.settings import Settings
-from yggdrasil.transcript.capture import TranscriptRecorder, entries
+from yggdrasil.transcript.capture import UNFINISHED, TranscriptRecorder, entries
 from yggdrasil.transcript.notes import TraceNotes
 from yggdrasil.transcript.schema import TextPart
 from yggdrasil.transcript.store import LiveWriter
@@ -170,6 +170,30 @@ async def test_the_console_shows_an_answer_while_the_model_writes_it() -> None:
     assert (done.kind, done.partial) == ("assistant", None)
     assert [p.text for p in done.parts if isinstance(p, TextPart)] == ["第一句，第二句。"]
     assert len(changes) > seen  # the rest of the answer was a change too
+
+
+async def test_what_the_model_had_written_stays_when_its_request_is_cut_off() -> None:
+    # A run stopped or failed while the model writes: the half answer the console was showing is what one wants
+    # to read afterwards.
+    writing = asyncio.Event()
+
+    async def stream(_messages: list[ModelMessage], _info: AgentInfo) -> AsyncIterator[str]:
+        yield "第一句，"
+        writing.set()
+        await asyncio.Event().wait()
+
+    recorder, notes = TranscriptRecorder(), TraceNotes()
+    model = MeteredModel(FunctionModel(_never, stream_function=stream), task="chat", label="test", display="test")
+    async with asyncio.timeout(5):
+        task = asyncio.create_task(Agent(model, capabilities=[recorder]).run("在吗", event_stream_handler=drain_events))
+        await writing.wait()
+        await asyncio.sleep(0.1)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    left = entries(recorder, notes)[-1]
+    assert (left.kind, left.partial, left.finish) == ("assistant", None, UNFINISHED)
+    assert [p.text for p in left.parts if isinstance(p, TextPart)] == ["第一句，"]
 
 
 async def test_an_answer_ended_for_invisible_characters_says_so_in_the_transcript() -> None:

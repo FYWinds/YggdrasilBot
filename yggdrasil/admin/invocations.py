@@ -1,4 +1,4 @@
-"""Invocation log with Tempo trace links, and each invocation's transcript."""
+"""Invocation log with Tempo trace links, each invocation's transcript, and stopping a running one."""
 
 import json
 from datetime import datetime, timedelta
@@ -11,10 +11,12 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import func, select
 
 from yggdrasil.admin import transcripts
-from yggdrasil.admin.common import Page, PersonOut, VerdictOut, not_found, people_out
+from yggdrasil.admin.auth import Actor
+from yggdrasil.admin.common import Ok, Page, PersonOut, VerdictOut, change, conflict, not_found, people_out
 from yggdrasil.config import APP_CONFIG
 from yggdrasil.db.models import Invocation, ModerationResult
 from yggdrasil.db.session import get_session
+from yggdrasil.execution import runner
 from yggdrasil.people import names_in_groups
 from yggdrasil.schema import BotReply, OpsReply
 from yggdrasil.transcript import store
@@ -196,6 +198,26 @@ async def get_invocation(invocation_id: UUID) -> InvocationDetail:
         reply=_reply(i),
         moderation=moderation,
     )
+
+
+STOP_WHY = "管理员在控制台终止"
+STOP_NOTICE = "这次回答被管理员终止了"
+
+
+@router.post("/{invocation_id}/stop")
+async def stop_invocation(invocation_id: UUID, actor: Actor) -> Ok:
+    """Stop a running invocation: what it is doing (a model request, a tool) is cancelled, no answer goes out and
+    the asker is told an admin stopped it. An answer that is already on its way still arrives."""
+    async with get_session() as s:
+        i = await s.get(Invocation, invocation_id)
+    if i is None:
+        raise not_found("调用记录")
+    if i.status != "running":
+        raise conflict("这次调用已经结束")
+    async with change(actor, "invocation", "stop", invocation_id, reload=False):
+        if not runner.stop(invocation_id, STOP_WHY, STOP_NOTICE):
+            raise conflict("这次调用不在这个进程里运行：它刚结束，或进程重启过，这条记录不会再变")
+    return Ok()
 
 
 _STAGES = {"input": "输入", "output": "输出", "ack": "快速响应"}

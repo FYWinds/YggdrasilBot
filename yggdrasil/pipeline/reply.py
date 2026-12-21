@@ -19,7 +19,7 @@ from yggdrasil.agent.repair import ReplyRepair
 from yggdrasil.agent.tools.images import check_reply_images, reply_images
 from yggdrasil.core.log import LOGGER
 from yggdrasil.delivery.forward import send_forward, strip_markdown
-from yggdrasil.delivery.send import MessageDropped, send_plain, send_text
+from yggdrasil.delivery.send import MessageDropped, send_plain, send_reply_text
 from yggdrasil.execution.record import Meta
 from yggdrasil.execution.runner import RunExecutor, RunOutcome
 from yggdrasil.llm.errors import refusal
@@ -103,29 +103,6 @@ def build_reply_agent(
     agent.output_validator(_validate_images)
     agent.output_validator(_validate_plain)
     return agent
-
-
-async def send_reply_text(
-    qq: QQ,
-    *,
-    group_id: int | None,
-    user_id: int,
-    trigger_message_id: int,
-    settings: Settings,
-    text: str,
-    allow_quote: bool = True,
-) -> None:
-    ident = await identity(qq)
-    quote = allow_quote and should_quote(group_id, trigger_message_id, settings.interaction.quote_reply)
-    await send_text(
-        qq,
-        group_id=group_id,
-        user_id=user_id,
-        reply_to=trigger_message_id if quote else None,
-        text=text,
-        self_id=ident.self_id,
-        nickname=ident.nickname,
-    )
 
 
 async def notify_refusal(
@@ -243,7 +220,7 @@ async def conclude_reply(
     keep_session: Callable[[list[ModelMessage], Handles], Awaitable[None]] | None = None,
 ) -> str:
     """Handle post-agent moderation, silence/done, delivery, review creation, and final row recording."""
-    if outcome.kind == "recalled":
+    if outcome.kind == "stopped":
         return "cancelled"
     if outcome.kind == "blocked_input":
         return "blocked_input"
@@ -271,8 +248,8 @@ async def conclude_reply(
         checked.append(f"输出 {v_out.verdict}({v_out.score:.2f})")
     executor.meta.moderation = " · ".join(checked)
     verdicts = {"input_verdict": v_in.as_dict(), "output_verdict": v_out.as_dict(), "reply": reply.model_dump()}
-    if executor.watch.recalled:
-        return await executor.recalled(**verdicts)
+    if executor.watch.stopped:
+        return await executor.stopped(**verdicts)
 
     if v_out.action == "pass":
         if keep_session is not None:

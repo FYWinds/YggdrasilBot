@@ -1,16 +1,19 @@
-"""The invocation log names who asked, by their latest group card."""
+"""The invocation log names who asked, by their latest group card; a running invocation can be stopped."""
 
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from typing import Any, cast
 
 import httpx
 import pytest
-from sqlalchemy import delete
+from sqlalchemy import delete, update
 
 from tests.support.groups import fresh_group
 from yggdrasil.db.models import Invocation, UserAlias
 from yggdrasil.db.session import get_session
+from yggdrasil.execution import recalls, runner
 
 pytestmark = pytest.mark.db
 
@@ -66,3 +69,25 @@ async def test_callers_carry_every_name_latest_first(client: httpx.AsyncClient) 
     # USER also has a private run, which has no alias of its own; other tests may know him by more names.
     assert [n for n in callers[USER] if n in ("旧名片", "新名片")] == ["新名片", "旧名片"]
     assert STRANGER in callers
+
+
+async def test_stopping_reaches_only_a_run_that_is_going_in_this_process(
+    client: httpx.AsyncClient, handler: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    listed = (await client.get("/api/invocations", params={"handler": handler})).json()["items"]
+    done, lost, going = (uuid.UUID(i["id"]) for i in listed)
+    async with get_session() as s:
+        await s.execute(update(Invocation).where(Invocation.id == done).values(status="ok"))
+        await s.execute(update(Invocation).where(Invocation.id.in_([lost, going])).values(status="running"))
+    watch = recalls.Watch()
+    monkeypatch.setitem(runner._running, going, cast(Any, SimpleNamespace(watch=watch)))  # pyright: ignore[reportPrivateUsage]
+
+    assert (await client.post(f"/api/invocations/{uuid.uuid4()}/stop")).status_code == 404
+    assert (await client.post(f"/api/invocations/{done}/stop")).status_code == 409
+    # Its row says running, but no run of this process has it: the pod restarted under it.
+    orphan = await client.post(f"/api/invocations/{lost}/stop")
+    assert (orphan.status_code, "进程" in orphan.json()["detail"]) == (409, True)
+    assert watch.stopped is None
+
+    assert (await client.post(f"/api/invocations/{going}/stop")).json() == {"ok": True}
+    assert (watch.stopped, watch.notice) == ("管理员在控制台终止", "这次回答被管理员终止了")

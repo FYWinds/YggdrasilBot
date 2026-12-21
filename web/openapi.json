@@ -3858,6 +3858,50 @@
         }
       }
     },
+    "/invocations/{invocation_id}/stop": {
+      "post": {
+        "tags": [
+          "invocations"
+        ],
+        "summary": "Stop Invocation",
+        "description": "Stop a running invocation: what it is doing (a model request, a tool) is cancelled, no answer goes out and\nthe asker is told an admin stopped it. An answer that is already on its way still arrives.",
+        "operationId": "stop_invocation",
+        "parameters": [
+          {
+            "name": "invocation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Invocation Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/invocations/{invocation_id}/transcript": {
       "get": {
         "tags": [
