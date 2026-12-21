@@ -5215,7 +5215,7 @@ export type ListReviewsData = {
         /**
          * Status
          */
-        status?: 'pending' | 'approved' | 'rejected' | 'expired' | null;
+        status?: 'pending' | 'sending' | 'approved' | 'rejected' | 'expired' | null;
         /**
          * Group Id
          */

@@ -3,6 +3,7 @@
 import argparse
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 from sqlalchemy import delete, select
@@ -75,10 +76,9 @@ async def test_cli_admin_add_normalizes_email_and_is_idempotent(monkeypatch: pyt
             )
 
 
-@pytest.mark.db
-async def test_review_expiry_updates_both_review_and_invocation() -> None:
-    gid = fresh_group()
-    inv_id = uuid.uuid4()
+async def _review(**fields: Any) -> tuple[int, uuid.UUID]:
+    """A held reply with its invocation in review; returns both ids."""
+    gid, inv_id = fresh_group(), uuid.uuid4()
     reply = BotReply(mode="forward", sections=[Section(content="候选内容")])
     async with get_session() as s:
         s.add(
@@ -104,23 +104,51 @@ async def test_review_expiry_updates_both_review_and_invocation() -> None:
             request_text="问个问题",
             reply=reply.model_dump(),
             verdict={"stage": "output", "verdict": "Controversial", "score": 0.6, "action": "review"},
-            expires_at=datetime.now(UTC) - timedelta(minutes=5),
+            **{"expires_at": datetime.now(UTC) + timedelta(hours=1), **fields},
         )
         s.add(item)
         await s.flush()
-        review_id = item.id
+        return item.id, inv_id
+
+
+async def _statuses(review_id: int, inv_id: uuid.UUID) -> tuple[str, str]:
+    async with get_session() as s:
+        item, inv = await s.get(ReviewItem, review_id), await s.get(Invocation, inv_id)
+        assert item is not None
+        assert inv is not None
+        return item.status, inv.status
+
+
+@pytest.mark.db
+async def test_a_review_cut_off_while_sending_counts_as_sent() -> None:
+    actor, now = f"test:{uuid.uuid4().hex[:8]}", datetime.now(UTC)
+    cut_off = await _review(status="sending", decided_by=actor, decided_at=now - timedelta(hours=1))
+    under_way = await _review(status="sending", decided_by=actor, decided_at=now)
+    try:
+        await review_mod.settle_interrupted()
+        assert await _statuses(*cut_off) == ("approved", "ok")
+        assert await _statuses(*under_way) == ("sending", "review")
+        async with get_session() as s:
+            audited = (await s.scalars(select(ConfigAudit).where(ConfigAudit.actor == actor))).all()
+        assert [(a.entity_id, a.detail) for a in audited] == [
+            (str(cut_off[0]), {"status": "approved", "interrupted": True})
+        ]
+    finally:
+        async with get_session() as s:
+            await s.execute(delete(ReviewItem).where(ReviewItem.id.in_([cut_off[0], under_way[0]])))
+            await s.execute(delete(Invocation).where(Invocation.id.in_([cut_off[1], under_way[1]])))
+            await s.execute(delete(ConfigAudit).where(ConfigAudit.actor == actor))
+
+
+@pytest.mark.db
+async def test_review_expiry_updates_both_review_and_invocation() -> None:
+    review_id, inv_id = await _review(expires_at=datetime.now(UTC) - timedelta(minutes=5))
 
     try:
         # Calling decide() on an expired review commits the expired state instead of rolling it back.
         with pytest.raises(review_mod.ReviewError, match="已过期"):
             await review_mod.decide(review_id, "reject", "qq:10001")
-        async with get_session() as s:
-            refreshed_item = await s.get(ReviewItem, review_id)
-            refreshed_inv = await s.get(Invocation, inv_id)
-            assert refreshed_item is not None
-            assert refreshed_item.status == "expired"
-            assert refreshed_inv is not None
-            assert refreshed_inv.status == "expired"
+        assert await _statuses(review_id, inv_id) == ("expired", "expired")
     finally:
         async with get_session() as s:
             await s.execute(delete(ReviewItem).where(ReviewItem.id == review_id))

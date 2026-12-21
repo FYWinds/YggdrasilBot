@@ -95,7 +95,7 @@ class ReviewItem(Base):
     request_text: Mapped[str] = mapped_column(Text, default="")
     reply: Mapped[dict[str, Any]]  # serialized BotReply
     verdict: Mapped[dict[str, Any]]
-    status: Mapped[str] = mapped_column(Text, default="pending")  # pending | approved | rejected | expired
+    status: Mapped[str] = mapped_column(Text, default="pending")  # pending | sending | approved | rejected | expired
     decided_by: Mapped[str | None] = mapped_column(Text)
     decided_at: Mapped[datetime | None]
     expires_at: Mapped[datetime]
