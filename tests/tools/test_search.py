@@ -4,8 +4,11 @@ from typing import Any
 import httpx
 import pytest
 
+from tests.support.agent import run_ctx
 from tests.support.routes import Routes
+from yggdrasil.agent.tools import web
 from yggdrasil.runtime import SearchProviderInfo
+from yggdrasil.tools import search
 from yggdrasil.tools.errors import ToolError
 from yggdrasil.tools.search import SearchHit, web_search
 
@@ -179,15 +182,23 @@ async def test_no_results_anywhere_is_empty_but_all_failing_is_an_error() -> Non
             await web_search("q", [_provider("searxng"), _provider("exa", 2)], client=client, reserve=_always)
 
 
-@pytest.mark.parametrize(
-    ("query", "time_range", "providers"),
-    [("  ", None, [_provider("searxng")]), ("q", "decade", [_provider("searxng")]), ("q", None, [])],
-)
-async def test_invalid_arguments_are_rejected_before_request(
-    query: str, time_range: str | None, providers: list[SearchProviderInfo]
-) -> None:
+@pytest.mark.parametrize(("query", "providers"), [("  ", [_provider("searxng")]), ("q", [])])
+async def test_invalid_arguments_are_rejected_before_request(query: str, providers: list[SearchProviderInfo]) -> None:
     routes = Routes()
     async with routes.client() as client:
         with pytest.raises(ToolError):
-            await web_search(query, providers, time_range=time_range, client=client, reserve=_always)
+            await web_search(query, providers, client=client, reserve=_always)
     assert routes.seen == []
+
+
+async def test_the_model_can_ask_for_recent_pages_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[Any] = []
+
+    async def found(_query: str, _providers: Any, *, time_range: Any, **_: Any) -> list[SearchHit]:
+        asked.append(time_range)
+        return []
+
+    monkeypatch.setattr(search, "web_search", found)
+    assert "去掉 time_range" in str(await web.web_search(run_ctx(), "新闻", "week"))
+    assert await web.web_search(run_ctx(), "新闻") == "没有搜索结果"
+    assert asked == ["week", None]
