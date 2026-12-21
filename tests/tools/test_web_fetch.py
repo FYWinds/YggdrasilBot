@@ -92,6 +92,30 @@ async def test_pdf_link_is_parsed_as_document(web_page: Routes) -> None:
     assert "Linked PDF body" in result.text
 
 
+@pytest.mark.parametrize(
+    ("path", "ctype", "body"),
+    [
+        ("feed", "application/rss+xml", "<?xml version='1.0'?><rss><channel><title>更新日志</title></channel></rss>"),
+        ("sitemap.xml", "text/xml", "<urlset><url><loc>https://example.com/更新日志</loc></url></urlset>"),
+        ("values.yaml", "application/yaml", "name: 更新日志\n"),
+        ("notes.md", "application/octet-stream", "# 更新日志\n"),
+        ("README.md", "text/html", "# 更新日志\n"),
+    ],
+)
+async def test_text_files_are_read_as_they_are(web_page: Routes, path: str, ctype: str, body: str) -> None:
+    web_page.answers["example.com"] = httpx.Response(200, content=body.encode(), headers={"content-type": ctype})
+    result = await read_url(f"https://example.com/{path}")
+    assert (result.via, result.text) == ("document:text", body.strip())
+
+
+async def test_a_page_about_a_file_is_read_as_a_page(web_page: Routes) -> None:
+    # A code host's view of a file: HTML under the file's own name.
+    web_page.answers["example.com"] = httpx.Response(200, html="<!-- view -->\n" + ARTICLE)
+    result = await read_url("https://example.com/acme/widget/README.md")
+    assert result.via == "http"
+    assert "<p>" not in result.text
+
+
 async def test_an_image_link_reports_its_final_url(web_page: Routes) -> None:
     web_page.answers["example.com"] = httpx.Response(200, content=b"\x89PNG", headers={"content-type": "image/png"})
     with pytest.raises(ImageLink) as raised:
