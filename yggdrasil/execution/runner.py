@@ -1,5 +1,5 @@
-"""One agent run, whatever kind it is (chat / tldr, job report, ops): its row, live transcript, reactions, input
-moderation, stopping and accounting. What it touches outside comes in as ``RunPorts``; tests pass fakes there."""
+"""One agent run, whatever kind it is (chat / tldr, job report, ops): its row, live transcript, reactions, input filter
+and moderation, stopping and accounting. What it touches outside comes in as ``RunPorts``; tests pass fakes there."""
 
 import asyncio
 import contextlib
@@ -28,6 +28,7 @@ from yggdrasil.llm.errors import describe
 from yggdrasil.llm.registry import ResolvedModel, chat_model
 from yggdrasil.llm.streaming import RUN_STATS, RunStats, drain_events
 from yggdrasil.media import keep_context_images
+from yggdrasil.moderation.filter import Hit, first_hit, prompt_texts
 from yggdrasil.moderation.guard import Verdict, moderate
 from yggdrasil.qq.client import QQ
 from yggdrasil.settings import Settings
@@ -65,7 +66,7 @@ class RunSpec[R]:
     deps: Deps
     model: ResolvedModel
     limits: UsageLimits
-    mod_text: str | None = None  # None skips input moderation (e.g. superuser ops)
+    mod_text: str | None = None  # None skips the input filter and input moderation (e.g. superuser ops)
     history: list[ModelMessage] | None = None
     workspace: Any = None  # optional sandbox backend
 
@@ -195,11 +196,16 @@ class RunExecutor:
         return status
 
     async def execute[R](self, spec: RunSpec[R]) -> RunOutcome[R]:
-        """Run ``spec.agent`` next to optional input moderation, honouring a stop (recall of the trigger, console)."""
+        """Run ``spec.agent`` next to optional input moderation, honouring a stop (recall of the trigger, console).
+        Nothing is sent to any model when the input filter matches."""
         skipped = Verdict("input", "Skipped", 0.0)
         if self.watch.stopped:
             await self.stopped()
             return RunOutcome("cancelled", skipped)
+        if spec.mod_text is not None:
+            texts = [spec.mod_text, *prompt_texts(spec.prompt, spec.history or ())]
+            if hit := first_hit(self.settings.input_filter, texts):
+                return RunOutcome("blocked_input", await self._refuse(hit))
         deps, model = spec.deps, spec.model
         run_usage = RunUsage()
         run_stats = RunStats()
@@ -264,6 +270,16 @@ class RunExecutor:
             return RunOutcome("blocked_input", blocked)
 
         return RunOutcome("ok", v_in, result)
+
+    async def _refuse(self, hit: Hit) -> Verdict:
+        """Tell the asker the input filter refused the request; which pattern did, and where, is for the console."""
+        verdict = Verdict("input", "Filtered", 1.0, [hit.pattern], "drop")
+        await self.save_verdict(verdict)
+        detail = self.settings.input_filter.detail.strip()
+        await self._tell("这次请求触发了过滤，拒绝回答" + (f"：{detail}" if detail else "。"))
+        where = f"命中的行：{hit.line.strip()[:200]}" if self.settings.privacy.capture_llm_content else None
+        await self.finish("blocked_input", where, input_verdict=verdict.as_dict())
+        return verdict
 
     # --- bookkeeping ---------------------------------------------------------
     async def start_row(self, request_text: str) -> UUID:

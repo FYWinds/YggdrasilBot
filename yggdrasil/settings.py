@@ -5,9 +5,10 @@ a group's ``groups.settings`` is deep-merged over it. The dashboard renders form
 from ``Settings.model_json_schema()``, so every field here is editable.
 """
 
-from typing import Any, Literal, Self
+import re
+from typing import Annotated, Any, Literal, Self
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class PersonaSettings(BaseModel):
@@ -71,10 +72,35 @@ class ModerationCategoryRule(BaseModel):
     action: Literal["pass", "review", "drop"] = "review"
 
 
+class InputFilterSettings(BaseModel):
+    """Regular expressions that refuse a request before any model reads it."""
+
+    enabled: bool = Field(default=True, description="输入过滤的开关，和风险打分审核互不影响")
+    patterns: list[Annotated[str, Field(json_schema_extra={"format": "regex"})]] = Field(
+        default_factory=list,
+        description="正则（忽略大小写）。发给模型的用户提示词（包括最近群聊、引用的消息、画像、链接内容）逐行匹配，"
+        "任意一行命中任意一条就拒答，不调用模型。ops 指令不过滤；群设置里填了就整个取代全局的列表",
+    )
+    detail: str = Field(default="", description="拒答消息里附带的说明；留空则只说触发了过滤、拒绝回答")
+
+    @field_validator("patterns")
+    @classmethod
+    def _patterns(cls, v: list[str]) -> list[str]:
+        patterns = [p for p in (p.strip() for p in v) if p]
+        for p in patterns:
+            try:
+                matches_nothing = re.search(p, "", re.IGNORECASE)
+            except re.error as e:
+                raise ValueError(f"正则 {p!r} 无法编译: {e}") from e
+            if matches_nothing:
+                raise ValueError(f"正则 {p!r} 能匹配空行，会拦下所有请求")
+        return patterns
+
+
 class ModerationSettings(BaseModel):
-    enabled: bool = True
-    check_input: bool = True
-    check_output: bool = True
+    enabled: bool = Field(default=True, description="风险打分审核（审核模型给输入和输出打分）的总开关")
+    check_input: bool = Field(default=True, description="给输入打分")
+    check_output: bool = Field(default=True, description="给输出打分，包括画出来的图")
     default_rule: ModerationCategoryRule = Field(default_factory=ModerationCategoryRule)
     category_rules: dict[str, ModerationCategoryRule] = Field(
         default_factory=lambda: {
@@ -444,6 +470,7 @@ class Settings(BaseModel):
     persona: PersonaSettings = Field(default_factory=PersonaSettings)
     interaction: InteractionSettings = Field(default_factory=InteractionSettings)
     moderation: ModerationSettings = Field(default_factory=ModerationSettings)
+    input_filter: InputFilterSettings = Field(default_factory=InputFilterSettings)
     ratelimit: RateLimitSettings = Field(default_factory=RateLimitSettings)
     context: ContextSettings = Field(default_factory=ContextSettings)
     tools: ToolSettings = Field(default_factory=ToolSettings)

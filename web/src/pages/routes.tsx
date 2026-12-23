@@ -41,7 +41,7 @@ const TASK_LABELS: Record<string, string> = {
   agent: "后台 agent",
   vision: "看图",
   sticker: "表情包打标",
-  moderation: "审核",
+  moderation: "风险打分审核",
   embedding: "向量",
   image_embedding: "图片向量",
   rerank: "重排",

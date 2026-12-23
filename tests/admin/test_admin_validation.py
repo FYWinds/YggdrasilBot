@@ -67,6 +67,8 @@ async def test_trigger_roundtrip_and_test_endpoint_unaffected_by_unknown_stored_
         {"interaction": {"forward_max_nodes": 0}},
         {"interaction": {"ack_delay": 1}},  # typo: would be silently ignored without the unknown-key check
         {"moderation": {"category_rules": {"Jailbreak": {"treshold": 0.3}}}},
+        {"input_filter": {"patterns": ["ok", "(unclosed"]}},
+        {"input_filter": {"patterns": ["foo|"]}},  # matches an empty line: would refuse every request
     ],
 )
 async def test_global_settings_put_rejects_invalid(client: httpx.AsyncClient, published: list[str], doc: dict) -> None:

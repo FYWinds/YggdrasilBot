@@ -353,17 +353,20 @@ export function Empty({
   );
 }
 
-/** Free-form list of strings; Enter or comma adds, Backspace on empty removes the last. */
+/** Free-form list of strings; Enter or comma adds, Backspace on empty removes the last. `regex`: only Enter adds, a
+ * comma is part of the text. */
 export function TagInput({
   id,
   value,
   onChange,
   placeholder = "输入后回车添加",
+  regex = false,
 }: {
   id?: string;
   value: string[];
   onChange: (v: string[]) => void;
   placeholder?: string;
+  regex?: boolean;
 }) {
   const [draft, setDraft] = useState("");
   const add = () => {
@@ -398,7 +401,7 @@ export function TagInput({
         onChange={(e) => setDraft(e.target.value)}
         onBlur={add}
         onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === ",") {
+          if (e.key === "Enter" || (e.key === "," && !regex)) {
             e.preventDefault();
             add();
           } else if (e.key === "Backspace" && !draft && value.length) {
