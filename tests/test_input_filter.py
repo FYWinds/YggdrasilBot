@@ -1,20 +1,21 @@
-"""The input filter: a request whose prompt has a line that matches a pattern is refused before any model reads it."""
+"""The input filter: a request with a line that matches a pattern, or that quotes one, is refused before any model
+reads it."""
 
 from collections.abc import Callable
 from typing import Any
 
 import pytest
-from pydantic_ai.messages import ImageUrl, ModelRequest, ModelResponse, TextPart, ToolCallPart, UserPromptPart
+from pydantic_ai.messages import ToolCallPart
 
 from tests.support.qq import FakeQQ, incoming
 from tests.support.run import CHAT, Script, answer, quiet_ports, without_database
 from yggdrasil import runtime
 from yggdrasil.delivery import private
-from yggdrasil.moderation.filter import first_hit, prompt_texts
 from yggdrasil.ops import agent as ops_agent
 from yggdrasil.pipeline import invoke
-from yggdrasil.qq.model import Login
-from yggdrasil.settings import InputFilterSettings, Settings
+from yggdrasil.qq.model import Login, Message, Sender
+from yggdrasil.qq.segments import text as text_seg
+from yggdrasil.settings import Settings
 
 OWNER, BOT = 48301, 10002
 REFUSED = "这次请求触发了过滤，拒绝回答"
@@ -30,8 +31,8 @@ def _qq() -> FakeQQ:
     return FakeQQ({"login": Login(BOT, "Yggdrasil")}, self_id=BOT)
 
 
-def _says(words: str) -> Any:
-    return incoming(words, group_id=None, user_id=OWNER, self_id=BOT, message_id=501, to_me=True)
+def _says(words: str, quoted: Message | None = None) -> Any:
+    return incoming(words, group_id=None, user_id=OWNER, self_id=BOT, message_id=501, to_me=True, reply=quoted)
 
 
 def _texts(qq: FakeQQ) -> list[str]:
@@ -41,7 +42,9 @@ def _texts(qq: FakeQQ) -> list[str]:
     ]
 
 
-async def _chat(qq: FakeQQ, script: Script, words: str, **input_filter: Any) -> tuple[str, list[dict[str, Any]]]:
+async def _chat(
+    qq: FakeQQ, script: Script, words: str, quoted: Message | None = None, **input_filter: Any
+) -> tuple[str, list[dict[str, Any]]]:
     """The status of a chat run with moderation off, and what was recorded of its end."""
     ended: list[dict[str, Any]] = []
 
@@ -50,7 +53,7 @@ async def _chat(qq: FakeQQ, script: Script, words: str, **input_filter: Any) -> 
 
     settings = Settings.model_validate({"moderation": {"enabled": False}, "input_filter": input_filter})
     ports = quiet_ports(script, finish_row=finish_row)
-    run = invoke.Invocator(qq, _says(words), CHAT, "chat", words, settings, None, "superuser", ports=ports)
+    run = invoke.Invocator(qq, _says(words, quoted), CHAT, "chat", words, settings, None, "superuser", ports=ports)
     return await run.run(), ended
 
 
@@ -65,11 +68,19 @@ async def test_a_matching_request_is_refused_without_asking_the_model(detail: st
     assert ended[0]["input_verdict"]["categories"] == [r"^secret \d{1,3}"]
 
 
-async def test_a_line_of_the_context_counts_too() -> None:
-    await private.keep(OWNER, "之前说过暗号甲", is_self=False, message_id=400)
+@pytest.mark.parametrize("sender", [OWNER, BOT])
+async def test_a_line_of_the_quoted_message_counts_too(sender: int) -> None:
+    quoted = Message(400, None, Sender(sender, "某人"), 1759999000, [text_seg("第一行\n暗号甲")])
     qq, script = _qq(), Script(answer("plain"))
-    assert (await _chat(qq, script, "在吗", patterns=["暗号甲"]))[0] == "blocked_input"
+    assert (await _chat(qq, script, "在吗", quoted, patterns=["^暗号甲"]))[0] == "blocked_input"
     assert script.seen == []
+
+
+async def test_the_chat_around_the_request_does_not_count() -> None:
+    await private.keep(OWNER, "之前说过暗号甲", is_self=False, message_id=400)
+    qq, script = _qq(), Script(answer("plain", "在"))
+    assert (await _chat(qq, script, "在吗", patterns=["暗号甲"]))[0] == "ok"
+    assert "暗号甲" in script.prompts[0]
 
 
 @pytest.mark.parametrize(
@@ -85,13 +96,3 @@ async def test_ops_instructions_are_not_filtered(snapshot: Callable[..., runtime
     snapshot(superusers=frozenset({OWNER}), global_settings_doc={"input_filter": {"patterns": ["过滤"]}})
     script = Script(ToolCallPart("final_result", {"mode": "reply", "text": "删掉了"}))
     assert await ops_agent.run_ops(_qq(), _says("ops 删掉过滤"), "删掉过滤", ports=quiet_ports(script)) == "reply"
-
-
-def test_the_conversation_gone_on_from_is_read_but_not_the_answers_in_it() -> None:
-    history = [
-        ModelRequest([UserPromptPart(["旧请求", ImageUrl("https://example.com/a.png")])]),
-        ModelResponse([TextPart("旧回答")]),
-    ]
-    texts = list(prompt_texts(["新请求"], history))
-    assert texts == ["新请求", "旧请求"]
-    assert first_hit(InputFilterSettings(patterns=["旧回答"]), texts) is None

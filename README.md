@@ -89,7 +89,7 @@ tools and `generate_image` too, and fetch the result to work on it.
 
 ### Safety and operations
 
-- **Input filter**: regular expressions set in the console (`input_filter`, globally or per group). When any line of the whole user prompt matches one (recent chat, quoted messages and page content included), the request is refused with a configurable message and no model is called. Superusers' `ops` commands are exempt.
+- **Input filter**: regular expressions set in the console (`input_filter`, globally or per group). When any line of a request or of the message it quotes matches one, the request is refused with a configurable message and no model is called. The surrounding chat is not checked, and superusers' `ops` commands are exempt.
 - **Moderation**: an optional Qwen3Guard classifier checks requests and replies. Suspicious replies are held for a superuser's review instead of being sent.
 - **Guardrails in code**: per-user and per-group concurrency limits with bounded queues, a daily token budget per group, usage limits per run, SSRF-guarded fetching, untrusted content fenced in prompts, and action tools only handed to a run once the speaker is allowed to use them.
 - **Dashboard**: providers and model routes, groups and per-group settings, triggers (with a live tester), versioned prompts, stickers, picture search, search providers, memory browser, review queue, sandbox workspaces and a searchable, permanent history of background jobs with their full event logs, and invocation history with tool calls, token usage and latency. Every configuration change is audited.

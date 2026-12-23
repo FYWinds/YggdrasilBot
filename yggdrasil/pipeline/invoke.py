@@ -23,6 +23,7 @@ from yggdrasil.core.metrics import INVOCATIONS
 from yggdrasil.delivery.send import react
 from yggdrasil.execution import recalls
 from yggdrasil.execution.runner import RunExecutor, RunPorts
+from yggdrasil.ingest.normalize import normalize
 from yggdrasil.llm.errors import describe
 from yggdrasil.llm.registry import Pinned, TaskNotConfigured, pins
 from yggdrasil.media import inline_images
@@ -186,6 +187,7 @@ class Invocator:
         if notes.full:
             notes.context = ctx.display
         kept = sessions.Setup(s.route, setup.system, s.tools, s.sandbox, s.skills)
+        reply = self.incoming.reply
         return await run_reply(
             self.exec,
             model=model,
@@ -197,6 +199,7 @@ class Invocator:
             ),
             deps=deps,
             mod_text=f"{deps.request_text}\n{ctx.target.text if ctx.target is not ctx.trigger else ''}",
+            filter_text=f"{deps.request_text}\n{normalize(reply.segments).text if reply is not None else ''}",
             history=setup.history,
             keep_session=partial(self._keep_session, invocation_id, kept, ctx.nonce),
         )

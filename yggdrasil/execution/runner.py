@@ -28,7 +28,7 @@ from yggdrasil.llm.errors import describe
 from yggdrasil.llm.registry import ResolvedModel, chat_model
 from yggdrasil.llm.streaming import RUN_STATS, RunStats, drain_events
 from yggdrasil.media import keep_context_images
-from yggdrasil.moderation.filter import Hit, first_hit, prompt_texts
+from yggdrasil.moderation.filter import Hit, first_hit
 from yggdrasil.moderation.guard import Verdict, moderate
 from yggdrasil.qq.client import QQ
 from yggdrasil.settings import Settings
@@ -66,7 +66,8 @@ class RunSpec[R]:
     deps: Deps
     model: ResolvedModel
     limits: UsageLimits
-    mod_text: str | None = None  # None skips the input filter and input moderation (e.g. superuser ops)
+    mod_text: str | None = None  # None skips input moderation (e.g. superuser ops)
+    filter_text: str = ""  # what the input filter reads: the asker's words and the message they quote; "" skips it
     history: list[ModelMessage] | None = None
     workspace: Any = None  # optional sandbox backend
 
@@ -202,10 +203,8 @@ class RunExecutor:
         if self.watch.stopped:
             await self.stopped()
             return RunOutcome("cancelled", skipped)
-        if spec.mod_text is not None:
-            texts = [spec.mod_text, *prompt_texts(spec.prompt, spec.history or ())]
-            if hit := first_hit(self.settings.input_filter, texts):
-                return RunOutcome("blocked_input", await self._refuse(hit))
+        if hit := first_hit(self.settings.input_filter, spec.filter_text):
+            return RunOutcome("blocked_input", await self._refuse(hit))
         deps, model = spec.deps, spec.model
         run_usage = RunUsage()
         run_stats = RunStats()

@@ -78,7 +78,7 @@ class InputFilterSettings(BaseModel):
     enabled: bool = Field(default=True, description="输入过滤的开关，和风险打分审核互不影响")
     patterns: list[Annotated[str, Field(json_schema_extra={"format": "regex"})]] = Field(
         default_factory=list,
-        description="正则（忽略大小写）。发给模型的用户提示词（包括最近群聊、引用的消息、画像、链接内容）逐行匹配，"
+        description="正则（忽略大小写）。逐行匹配提问的人发的内容和他引用的消息（不看群聊上下文、画像、链接内容），"
         "任意一行命中任意一条就拒答，不调用模型。ops 指令不过滤；群设置里填了就整个取代全局的列表",
     )
     detail: str = Field(default="", description="拒答消息里附带的说明；留空则只说触发了过滤、拒绝回答")

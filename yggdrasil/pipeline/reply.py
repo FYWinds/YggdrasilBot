@@ -111,14 +111,15 @@ async def run_reply(
     prompt: str | list[UserContent],
     deps: Deps,
     mod_text: str,
+    filter_text: str = "",
     history: list[ModelMessage] | None = None,
     announce: Callable[[], Awaitable[None]] | None = None,
     keep_session: Callable[[list[ModelMessage], Handles], Awaitable[None]] | None = None,
 ) -> str:
     """Ask ``model`` and see its answer through: moderated, delivered (or not), recorded. Returns the run's status.
 
-    ``mod_text`` is the request as moderation reads it. An answer that goes out is first kept with ``keep_session``,
-    then preceded by what ``announce`` sends."""
+    ``mod_text`` is the request as moderation reads it, ``filter_text`` as the input filter does (empty: not
+    filtered). An answer that goes out is first kept with ``keep_session``, then preceded by what ``announce`` sends."""
     budget = budget_for(executor.settings, has_sandbox=deps.sandbox is not None, route_limits=model.route_limits)
     outcome = await executor.execute(
         RunSpec(
@@ -130,6 +131,7 @@ async def run_reply(
             model=model,
             limits=usage_limits_for(budget, model.route_limits),
             mod_text=mod_text,
+            filter_text=filter_text,
             history=history,
             workspace=deps.sandbox.backend if deps.sandbox is not None else None,
         )
