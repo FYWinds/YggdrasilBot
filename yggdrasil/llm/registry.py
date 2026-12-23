@@ -46,6 +46,9 @@ TASKS = (
     "sticker",
     "moderation",
     "embedding",
+    # Vectors of pictures and texts in one space (yggdrasil.gallery): a multimodal model on an OpenAI-style
+    # /embeddings that takes image_url items, such as wemm-embedding-2b.
+    "image_embedding",
     "rerank",
     "memory_topic",
     "memory_glossary",
@@ -425,6 +428,23 @@ async def embed(
         if resp.usage:
             record_usage("embedding", model, input_tokens=resp.usage.prompt_tokens, output_tokens=0)
     return out
+
+
+async def embed_mixed(task: str, inputs: Sequence[str | bytes]) -> list[list[float]]:
+    """Embed texts and JPEGs with ``task``'s model, in one request. A JPEG goes as an ``image_url`` item: not part of
+    OpenAI's own API, but how gateways serve multimodal embedding models."""
+    r = route(task)
+    p = _provider(snapshot(), r.provider_id, task)
+    items: list[Any] = [
+        i
+        if isinstance(i, str)
+        else {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{base64.b64encode(i).decode()}"}}
+        for i in inputs
+    ]
+    resp = await openai_client(p).embeddings.create(model=r.model, input=items)
+    if resp.usage:
+        record_usage(task, r.model, input_tokens=resp.usage.prompt_tokens, output_tokens=0)
+    return [d.embedding for d in sorted(resp.data, key=lambda d: d.index)]
 
 
 async def rerank(

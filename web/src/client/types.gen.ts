@@ -1026,6 +1026,45 @@ export type HitsDisplay = {
 };
 
 /**
+ * ImageOut
+ */
+export type ImageOut = {
+    /**
+     * Id
+     */
+    id: number;
+    status: ImageStatus;
+    /**
+     * Width
+     */
+    width: number | null;
+    /**
+     * Height
+     */
+    height: number | null;
+    /**
+     * Frames
+     */
+    frames: number | null;
+    /**
+     * Times
+     */
+    times: number;
+    /**
+     * First Sent
+     */
+    first_sent: string;
+    /**
+     * Similarity
+     */
+    similarity: number | null;
+    /**
+     * Sent
+     */
+    sent: Array<ImageSentOut>;
+};
+
+/**
  * ImagePart
  */
 export type ImagePart = {
@@ -1050,6 +1089,68 @@ export type ImagePart = {
      */
     bytes?: number;
 };
+
+/**
+ * ImageSentOut
+ */
+export type ImageSentOut = {
+    /**
+     * Message Id
+     */
+    message_id: number;
+    /**
+     * Group Id
+     */
+    group_id: number;
+    /**
+     * User Id
+     */
+    user_id: number;
+    /**
+     * Sender Name
+     */
+    sender_name: string;
+    /**
+     * Sent At
+     */
+    sent_at: string;
+    /**
+     * Text
+     */
+    text: string;
+};
+
+/**
+ * ImageStats
+ */
+export type ImageStats = {
+    /**
+     * Total
+     */
+    total: number;
+    /**
+     * Indexed
+     */
+    indexed: number;
+    /**
+     * Pending
+     */
+    pending: number;
+    /**
+     * Failed
+     */
+    failed: number;
+    /**
+     * Cached
+     */
+    cached: number;
+    /**
+     * Cached Bytes
+     */
+    cached_bytes: number;
+};
+
+export type ImageStatus = 'pending' | 'cached' | 'evicted' | 'failed' | 'sticker';
 
 /**
  * ImagesDisplay
@@ -1822,6 +1923,20 @@ export type PageGlossaryOut = {
      * Items
      */
     items: Array<GlossaryOut>;
+    /**
+     * Total
+     */
+    total: number;
+};
+
+/**
+ * Page[ImageOut]
+ */
+export type PageImageOut = {
+    /**
+     * Items
+     */
+    items: Array<ImageOut>;
     /**
      * Total
      */
@@ -6247,8 +6362,10 @@ export type ListStickersData = {
         q?: string | null;
         /**
          * Order
+         *
+         * similar: by how close the picture is to q, instead of matching q against the tags
          */
-        order?: 'seen' | 'recent';
+        order?: 'seen' | 'recent' | 'similar';
         /**
          * Limit
          */
@@ -6408,6 +6525,112 @@ export type SetStickerEnabledResponses = {
 };
 
 export type SetStickerEnabledResponse = SetStickerEnabledResponses[keyof SetStickerEnabledResponses];
+
+export type SearchImagesData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Q
+         *
+         * what the picture shows; without it (and like) the newest come first
+         */
+        q?: string | null;
+        /**
+         * Like
+         *
+         * id of a picture to find similar ones of
+         */
+        like?: number | null;
+        /**
+         * Group Id
+         */
+        group_id?: number | null;
+        /**
+         * User Id
+         */
+        user_id?: number | null;
+        /**
+         * Kind
+         */
+        kind?: 'photo' | 'sticker' | null;
+        /**
+         * Days
+         */
+        days?: number | null;
+        /**
+         * Limit
+         */
+        limit?: number;
+        /**
+         * Offset
+         */
+        offset?: number;
+    };
+    url: '/images';
+};
+
+export type SearchImagesErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type SearchImagesError = SearchImagesErrors[keyof SearchImagesErrors];
+
+export type SearchImagesResponses = {
+    /**
+     * Successful Response
+     */
+    200: PageImageOut;
+};
+
+export type SearchImagesResponse = SearchImagesResponses[keyof SearchImagesResponses];
+
+export type ImageStatsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/images/stats';
+};
+
+export type ImageStatsResponses = {
+    /**
+     * Successful Response
+     */
+    200: ImageStats;
+};
+
+export type ImageStatsResponse = ImageStatsResponses[keyof ImageStatsResponses];
+
+export type ChatImageData = {
+    body?: never;
+    path: {
+        /**
+         * Image Id
+         */
+        image_id: number;
+    };
+    query?: never;
+    url: '/images/{image_id}/image';
+};
+
+export type ChatImageErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ChatImageError = ChatImageErrors[keyof ChatImageErrors];
+
+export type ChatImageResponses = {
+    /**
+     * Successful Response
+     */
+    200: unknown;
+};
 
 export type ListWorkspacesData = {
     body?: never;

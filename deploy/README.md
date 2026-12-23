@@ -320,6 +320,7 @@ Everything that changes at runtime lives in the database and takes effect immedi
    | `memory_topic`, `memory_glossary`, `memory_profile`, `memory_digest` | background memory pipelines | tool calling (structured output); a fast, cheap model is fine |
    | `moderation` | input/output checks | the guard model |
    | `embedding` | memory vectors | an embedding model |
+   | `image_embedding` | optional: finding the pictures members sent by what they show | a multimodal embedding model whose `/embeddings` takes `image_url` items, at least 1024 dimensions (`wemm-embedding-2b`) |
    | `rerank` | optional reranking of search hits | a reranker |
    | `agent` | background agents in workspaces | Anthropic-format provider |
 

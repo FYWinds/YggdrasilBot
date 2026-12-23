@@ -38,6 +38,7 @@ export const SECTION_LABELS: Record<string, string> = {
   ops: "管理助手",
   events: "事件处理",
   sticker_drop: "随机表情包",
+  gallery: "群图片",
 };
 
 /** Inline $ref / single allOf, and unwrap Optional (anyOf with null). */

@@ -4183,12 +4183,15 @@
             "schema": {
               "enum": [
                 "seen",
-                "recent"
+                "recent",
+                "similar"
               ],
               "type": "string",
+              "description": "similar: by how close the picture is to q, instead of matching q against the tags",
               "default": "seen",
               "title": "Order"
-            }
+            },
+            "description": "similar: by how close the picture is to q, instead of matching q against the tags"
           },
           {
             "name": "limit",
@@ -4444,6 +4447,227 @@
                   "$ref": "#/components/schemas/StickerOut"
                 }
               }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/images": {
+      "get": {
+        "tags": [
+          "images"
+        ],
+        "summary": "Search Images",
+        "operationId": "search_images",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "what the picture shows; without it (and like) the newest come first",
+              "title": "Q"
+            },
+            "description": "what the picture shows; without it (and like) the newest come first"
+          },
+          {
+            "name": "like",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "id of a picture to find similar ones of",
+              "title": "Like"
+            },
+            "description": "id of a picture to find similar ones of"
+          },
+          {
+            "name": "group_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Group Id"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "photo",
+                    "sticker"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Days"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 60,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_ImageOut_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/images/stats": {
+      "get": {
+        "tags": [
+          "images"
+        ],
+        "summary": "Image Stats",
+        "operationId": "image_stats",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImageStats"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/images/{image_id}/image": {
+      "get": {
+        "tags": [
+          "images"
+        ],
+        "summary": "Chat Image",
+        "description": "The picture: our copy, else through a fresh QQ link for as long as QQ has it.",
+        "operationId": "chat_image",
+        "parameters": [
+          {
+            "name": "image_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Image Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "image/*": {}
             }
           },
           "422": {
@@ -6703,6 +6927,90 @@
         "type": "object",
         "title": "HitsDisplay"
       },
+      "ImageOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ImageStatus"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
+          },
+          "frames": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frames"
+          },
+          "times": {
+            "type": "integer",
+            "title": "Times"
+          },
+          "first_sent": {
+            "type": "string",
+            "format": "date-time",
+            "title": "First Sent"
+          },
+          "similarity": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Similarity"
+          },
+          "sent": {
+            "items": {
+              "$ref": "#/components/schemas/ImageSentOut"
+            },
+            "type": "array",
+            "title": "Sent"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "width",
+          "height",
+          "frames",
+          "times",
+          "first_sent",
+          "similarity",
+          "sent"
+        ],
+        "title": "ImageOut"
+      },
       "ImagePart": {
         "properties": {
           "type": {
@@ -6746,6 +7054,93 @@
         },
         "type": "object",
         "title": "ImagePart"
+      },
+      "ImageSentOut": {
+        "properties": {
+          "message_id": {
+            "type": "integer",
+            "title": "Message Id"
+          },
+          "group_id": {
+            "type": "integer",
+            "title": "Group Id"
+          },
+          "user_id": {
+            "type": "integer",
+            "title": "User Id"
+          },
+          "sender_name": {
+            "type": "string",
+            "title": "Sender Name"
+          },
+          "sent_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Sent At"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message_id",
+          "group_id",
+          "user_id",
+          "sender_name",
+          "sent_at",
+          "text"
+        ],
+        "title": "ImageSentOut"
+      },
+      "ImageStats": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "indexed": {
+            "type": "integer",
+            "title": "Indexed"
+          },
+          "pending": {
+            "type": "integer",
+            "title": "Pending"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          },
+          "cached": {
+            "type": "integer",
+            "title": "Cached"
+          },
+          "cached_bytes": {
+            "type": "integer",
+            "title": "Cached Bytes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "indexed",
+          "pending",
+          "failed",
+          "cached",
+          "cached_bytes"
+        ],
+        "title": "ImageStats"
+      },
+      "ImageStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "cached",
+          "evicted",
+          "failed",
+          "sticker"
+        ]
       },
       "ImagesDisplay": {
         "properties": {
@@ -8045,6 +8440,27 @@
           "total"
         ],
         "title": "Page[GlossaryOut]"
+      },
+      "Page_ImageOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ImageOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "Page[ImageOut]"
       },
       "Page_InvocationSummary_": {
         "properties": {

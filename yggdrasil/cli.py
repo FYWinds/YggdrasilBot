@@ -18,6 +18,7 @@ from yggdrasil.audit import DomainError, audited_write
 from yggdrasil.crypto import encrypt, mask
 from yggdrasil.db.models import Group, Provider
 from yggdrasil.db.session import dispose_engine, get_session
+from yggdrasil.gallery import collect as gallery_collect
 from yggdrasil.llm.catalog import load_catalog
 from yggdrasil.llm.registry import TASKS
 from yggdrasil.stores import admins as admins_store
@@ -133,6 +134,12 @@ async def admin_add(args: argparse.Namespace) -> None:
         raise SystemExit(str(e)) from e
 
 
+async def images_backfill(args: argparse.Namespace) -> None:
+    async for total in gallery_collect.backfill(args.days):
+        _out("pictures recorded:", total)
+    _out("done; the bot downloads them within a minute, the worker embeds them")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m yggdrasil.cli")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -168,6 +175,10 @@ def main() -> None:
     p.add_argument("kind", choices=["qq", "email"])
     p.add_argument("value")
     p.set_defaults(fn=admin_add)
+
+    p = sub.add_parser("images-backfill", help="index the pictures of the messages stored already")
+    p.add_argument("--days", type=int, default=35, help="photos of this many days (QQ keeps them about 30)")
+    p.set_defaults(fn=images_backfill)
 
     args = parser.parse_args()
 

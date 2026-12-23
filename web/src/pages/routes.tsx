@@ -43,6 +43,7 @@ const TASK_LABELS: Record<string, string> = {
   sticker: "表情包打标",
   moderation: "审核",
   embedding: "向量",
+  image_embedding: "图片向量",
   rerank: "重排",
   memory_topic: "话题分段",
   memory_glossary: "黑话词典",

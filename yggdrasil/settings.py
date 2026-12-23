@@ -146,6 +146,7 @@ class ToolSettings(BaseModel):
             "search_history",
             "get_messages_around",
             "recent_chat",
+            "search_images",
             "lookup_glossary",
             "get_profile",
             "render_mermaid",
@@ -156,6 +157,7 @@ class ToolSettings(BaseModel):
         description="启用的工具；sandbox 表示整套工作区工具（sh、py、文件读改、后台任务等，只在群聊 chat 生效）；"
         "read_x 读 X 帖子（先走免费的 FxTwitter，读不到再用 X API）；"
         "search_x 搜 X 上的动态（优先用搜索源里的 Grok，没有或失败时用 X API，都按条计费）；"
+        "search_images 按画面内容找群里发过的图和表情包（需要配置 image_embedding 路由）；"
         "generate_image 画图（需要配置 image 路由，按张计费，默认不开）",
     )
     skills: list[str] = Field(
@@ -402,6 +404,17 @@ class StickerDropSettings(BaseModel):
     context_messages: int = Field(default=30, ge=5, le=100, description="给模型看的最近消息条数")
 
 
+class GallerySettings(BaseModel):
+    """The searchable index of the pictures members send (only the global document applies)."""
+
+    cache_max_mb: int = Field(
+        default=1024,
+        ge=0,
+        description="群图片缓存的上限（MB，只看全局设置）：存压缩过的图，满了先删最久没出现的。QQ 大约 30 天后删图，"
+        "之后只能看缓存里的；缓存也删掉的图仍能搜到谁在什么时候发过。需要配置 image_embedding 路由",
+    )
+
+
 class PrivacySettings(BaseModel):
     capture_llm_content: bool = Field(
         default=True,
@@ -439,6 +452,7 @@ class Settings(BaseModel):
     ops: OpsSettings = Field(default_factory=OpsSettings)
     events: EventSettings = Field(default_factory=EventSettings)
     sticker_drop: StickerDropSettings = Field(default_factory=StickerDropSettings)
+    gallery: GallerySettings = Field(default_factory=GallerySettings)
 
 
 def _merge_model(model: type[BaseModel], base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:

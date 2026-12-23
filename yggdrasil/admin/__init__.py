@@ -14,6 +14,7 @@ from yggdrasil.admin import (
     events_api,
     feedback,
     groups,
+    images,
     invocations,
     memory,
     prompts_api,
@@ -52,6 +53,7 @@ _ROUTERS = (
     memory.router,
     invocations.router,
     stickers.router,
+    images.router,
     sandbox_api.router,
     transcripts.router,
 )

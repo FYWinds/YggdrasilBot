@@ -66,6 +66,7 @@ TOOLS = (
     "search_history",
     "get_messages_around",
     "recent_chat",
+    "search_images",
     "lookup_glossary",
     "get_profile",
     "expand_forward",

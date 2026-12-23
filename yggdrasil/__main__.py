@@ -204,6 +204,7 @@ def main() -> None:
         from yggdrasil.db.session import init_engine
         from yggdrasil.execution import tokens
         from yggdrasil.execution.record import fail_stale_running
+        from yggdrasil.gallery import collect as gallery_collect
         from yggdrasil.ingest.writer import WRITER
         from yggdrasil.moderation.review import expire_loop
         from yggdrasil.pipeline.report import run_report
@@ -222,6 +223,7 @@ def main() -> None:
             LOGGER.warning("marked {} orphaned running invocation(s) as failed", stale)
         snap = await runtime.load()
         WRITER.register_hook(sticker_collect.ingest_hook)
+        WRITER.register_hook(gallery_collect.ingest_hook)
         register_bridge()
         runner().configure(report=run_report, bill=tokens.add)
         Agent.instrument_all(
@@ -237,6 +239,7 @@ def main() -> None:
                 ("review-expiry", expire_loop()),
                 ("gauges", _gauge_loop()),
                 ("sticker-drop", deliver_forever()),
+                ("chat-pictures", gallery_collect.FETCHER.run()),
             )
         )
         if manager().configured:
