@@ -1,5 +1,6 @@
 """The picture index: messages -> pictures and copies -> vectors -> search, against the local database."""
 
+import asyncio
 import io
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -356,6 +357,16 @@ async def test_the_search_wants_one_question_and_says_when_nothing_matches() -> 
     assert "只能给一个" in str(await search_images(ctx, "red", "img#1"))
     assert await search_images(ctx, "red") == "没有找到相关的图片"
     assert "私聊" in str(await search_images(run_ctx(group_id=None, user_id=20001), "red"))
+
+
+async def test_a_search_does_not_wait_for_a_model_that_hangs(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def hang(*_: Any) -> list[list[float]]:
+        await asyncio.Event().wait()
+        raise AssertionError
+
+    monkeypatch.setattr(index.registry, "embed_mixed", hang)
+    monkeypatch.setattr(search, "_QUERY_TIMEOUT_S", 0.01)
+    assert "没有响应" in str(await search_images(run_ctx(group_id=GROUP, user_id=20001), "red"))
 
 
 async def test_a_picture_qq_deleted_opens_from_the_cache(qq: dict[str, Any]) -> None:

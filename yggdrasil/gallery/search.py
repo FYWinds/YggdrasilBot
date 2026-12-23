@@ -14,8 +14,10 @@ from yggdrasil.gallery import TASK
 from yggdrasil.gallery.index import embed
 from yggdrasil.gallery.pictures import for_embedding
 from yggdrasil.llm import registry
+from yggdrasil.tools.errors import ToolError
 
 SENT_MAX = 5  # messages listed for a picture
+_QUERY_TIMEOUT_S = 30  # someone is waiting for the answer; the client's own limit is minutes, for the indexing
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,10 +73,14 @@ class Picture:
 
 
 async def query_vector(query: str | bytes) -> list[float]:
-    """The vector of a text or a picture to search with. Raises ``TaskNotConfigured`` without a route and
-    ``Unreadable`` for bytes that are no picture."""
+    """The vector of a text or a picture to search with. Raises ``TaskNotConfigured`` without a route, ``Unreadable``
+    for bytes that are no picture and ``ToolError`` when the model does not answer in time."""
     item = query if isinstance(query, str) else await asyncio.to_thread(for_embedding, query)
-    [vector] = await embed([item])
+    try:
+        async with asyncio.timeout(_QUERY_TIMEOUT_S):
+            [vector] = await embed([item])
+    except TimeoutError as e:
+        raise ToolError(f"图片向量模型 {_QUERY_TIMEOUT_S} 秒内没有响应，稍后再试") from e
     return vector
 
 

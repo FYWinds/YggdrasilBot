@@ -63,6 +63,8 @@ async def query_vector(q: str) -> list[float]:
         return await search.query_vector(q)
     except TaskNotConfigured as e:
         raise unavailable(_NO_ROUTE) from e
+    except ToolError as e:
+        raise unavailable(str(e)) from e
     except OpenAIError as e:
         raise unavailable(f"图片向量模型出错：{type(e).__name__}") from e
 
