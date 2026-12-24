@@ -57,7 +57,7 @@ async def test_a_run_that_cannot_search_the_chat_cannot_download_it(client: http
 @pytest.mark.db
 async def test_the_file_holds_what_the_group_said_and_nothing_it_should_not(client: httpx.AsyncClient) -> None:
     at = datetime(2026, 12, 1, 16, 30, tzinfo=UTC)
-    quirk = '草，"真的"\n第二行'
+    quirk = '草，"真的"\n第二行[图片] @乙 https://example.com/a'
     # Stored newest first: the file is in the order things were said.
     await insert_message(GROUP, "对", user_id=2, sent_at=at + timedelta(minutes=1), qq_message_id=12, reply_to_qq_id=11)
     first = await insert_message(GROUP, quirk, user_id=1, sender_name="甲", sent_at=at, qq_message_id=11)
@@ -75,3 +75,4 @@ async def test_the_file_holds_what_the_group_said_and_nothing_it_should_not(clie
     said = rows[0]
     assert (said["id"], said["qq_id"], said["name"], said["is_bot"]) == (str(first), "11", "甲", "0")
     assert said["time"] == "2026-12-02 00:30:00"  # Beijing time
+    assert set(said["words"].split()) == {"草", "，", '"', "真的", "第二", "二行", "第二行"}
