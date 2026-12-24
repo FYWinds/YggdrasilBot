@@ -197,6 +197,17 @@ async def test_restart_kills_kernel_tree(fresh: SandboxdWorkspace) -> None:
     assert await ygg(fresh, "py", "restart") == {"killed": False}
 
 
+async def test_what_a_cell_installs_is_importable_at_once(fresh: SandboxdWorkspace) -> None:
+    """Prod, 2026-12-23: pip had installed jieba and `import jieba` still failed, three cells in a row."""
+    await bash(fresh, "rm -rf ~/.local")
+    r = await run(
+        fresh,
+        "import pathlib, site\nd = pathlib.Path(site.getusersitepackages())\nd.mkdir(parents=True, exist_ok=True)\n"
+        "(d / 'just_installed.py').write_text('x = 42')\nimport just_installed\njust_installed.x",
+    )
+    assert (r["status"], r["result"]) == ("ok", "42"), r
+
+
 async def test_start_wait_port_and_port(fresh: SandboxdWorkspace) -> None:
     r = await run(
         fresh,
