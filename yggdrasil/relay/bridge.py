@@ -5,8 +5,9 @@ new). Bearer tokens; errors are ``{"error": "<message>"}``:
 - ``POST /v1/tools/{name}`` with the arguments as a JSON object → ``{"text": "<result>"}`` (tool failures are result
   text, as the model sees them); 401 bad token, 403 tool not allowed, 404 unknown tool, 422 invalid arguments,
   429 call limit reached;
-- ``POST /v1/media`` with ``{"ref": "img#3"}`` → the bytes, ``Content-Type`` and ``X-Ygg-File-Name`` (percent-encoded
-  UTF-8); 400 not an image or file, 404 unknown ref, 413 too big, 429 call limit reached.
+- ``POST /v1/media`` with ``{"ref": "img#3"}``, or ``"chat"`` for the group's whole stored chat → the bytes,
+  ``Content-Type`` and ``X-Ygg-File-Name`` (percent-encoded UTF-8); 400 not an image or file, 403 chat not allowed,
+  404 unknown ref, 413 too big, 429 call limit reached.
 
 What a token may do and how a call runs is :mod:`yggdrasil.agent.bridge`.
 """
