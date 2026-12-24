@@ -83,7 +83,8 @@ that run, named in the ``sh`` / ``py`` result, for the reply to embed. A backgro
 MEDIA = "media"
 """The name a media fetch is counted and recorded under."""
 CHAT_LOG = "chat"
-"""The media ref of the group's whole stored chat, for runs whose tools include ``search_history``."""
+"""The media ref of the group's stored chat, with conditions after a ``?`` (``memory.chat_log.parse``), for runs whose
+tools include ``search_history``."""
 RUN_TTL_S = 3600
 """Lifetime of a chat run's token: longer than any run; it is revoked when the run ends."""
 
@@ -397,7 +398,8 @@ async def call_tool(grant: Grant, name: str, args: object) -> str:
 
 
 async def fetch_media(grant: Grant, ref: object) -> Media:
-    """The bytes of an image or file ``ref`` (``img#N``, ``file#N``, ``#<message id>[/k]``) for ``grant``."""
+    """The bytes behind ``ref`` for ``grant``: an image or file (``img#N``, ``file#N``, ``#<message id>[/k]``) or the
+    group's chat (``CHAT_LOG``)."""
     scope = _scope(grant)
     if not isinstance(ref, str) or not ref.strip():
         raise Refused(422, "ref 要是 img#N、file#N 或 #消息编号 这样的引用")
@@ -405,19 +407,27 @@ async def fetch_media(grant: Grant, ref: object) -> Media:
     target = await _admit(grant, scope)
 
     async def body(ctx: RunContext[Deps]) -> tuple[Media, str]:
-        media = await (_chat_log(grant, scope) if ref == CHAT_LOG else _media(ctx, ref))
-        return media, f"{media.name}（{media.content_type}，{len(media.data)} 字节）"
+        kind, _, query = ref.partition("?")
+        if kind == CHAT_LOG:
+            return _chat_log(grant, scope, query), f"{chat_log.NAME}（{query or f'最近 {chat_log.DEFAULT_DAYS} 天'}）"
+        media, size = await _media(ctx, ref)
+        return media, f"{media.name}（{media.content_type}，{size} 字节）"
 
     return await _run(target, MEDIA, {"ref": ref}, body)
 
 
-async def _chat_log(grant: Grant, scope: ToolScope) -> Media:
+def _chat_log(grant: Grant, scope: ToolScope, query: str) -> Media:
     if "search_history" not in scope.tools:
         raise Refused(403, "本群没有开放 search_history，代码也不能读聊天记录")
-    return Media(await chat_log.export(grant.group_id), chat_log.NAME, "application/gzip")
+    try:
+        selection = chat_log.parse(query)
+    except ValueError as e:
+        usage = "chat?days=7&user=123,456 或 chat?since=2026-12-01&until=2026-12-08"
+        raise Refused(422, f"看不懂聊天记录的条件（{e}）。写法：{usage}") from e
+    return Media(chat_log.export(grant.group_id, selection), chat_log.NAME, "application/gzip")
 
 
-async def _media(ctx: RunContext[Deps], ref: str) -> Media:
+async def _media(ctx: RunContext[Deps], ref: str) -> tuple[Media, int]:
     deps = ctx.deps
     known = deps.handles.get(ref)
     if known is not None and known.kind not in ("image", "file"):
@@ -441,7 +451,7 @@ async def _media(ctx: RunContext[Deps], ref: str) -> Media:
         raise Refused(413, f"文件太大（超过 {max_mb}MB）")
     name = file_name(ref, h, blob)
     kind = media_type(blob) if is_image(blob) else mimetypes.guess_type(name)[0] or "application/octet-stream"
-    return Media(blob, name, kind)
+    return Media(blob, name, kind), len(blob)
 
 
 def register_bridge() -> None:

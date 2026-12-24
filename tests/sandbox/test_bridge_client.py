@@ -43,9 +43,8 @@ class Stub:
                 )
                 time.sleep(delay)
                 self.send_response(status)
-                for k, v in headers.items():
+                for k, v in ({"Content-Length": str(len(payload))} | headers).items():
                     self.send_header(k, v)
-                self.send_header("Content-Length", str(len(payload)))
                 self.end_headers()
                 self.wfile.write(payload)
 
@@ -343,3 +342,19 @@ def test_cli_media_error(bridge: Stub, in_dir: Path, capsysbinary: pytest.Captur
     code, out, err = _cli_run(capsysbinary, "media", "fwd#1")
     assert (code, out, err) == (1, "", "ygg: fwd#1 不是图片或文件\n")
     assert not in_dir.exists()
+
+
+@pytest.mark.parametrize(
+    ("headers", "body"),
+    [
+        ({"Transfer-Encoding": "chunked"}, b"5\r\nhello\r\n"),  # the chat, streamed: no last chunk
+        ({"Content-Length": "9"}, b"hello"),
+    ],
+)
+def test_a_download_that_breaks_off_leaves_no_file(
+    bridge: Stub, in_dir: Path, headers: dict[str, str], body: bytes
+) -> None:
+    bridge.raw("POST", "/v1/media", body, {**headers, "X-Ygg-File-Name": "chat.csv.gz"})
+    with pytest.raises(ygg.BridgeError, match="中断"):
+        ygg.media("chat?days=7")
+    assert list(in_dir.iterdir()) == []

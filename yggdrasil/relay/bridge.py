@@ -5,21 +5,21 @@ new). Bearer tokens; errors are ``{"error": "<message>"}``:
 - ``POST /v1/tools/{name}`` with the arguments as a JSON object → ``{"text": "<result>"}`` (tool failures are result
   text, as the model sees them); 401 bad token, 403 tool not allowed, 404 unknown tool, 422 invalid arguments,
   429 call limit reached;
-- ``POST /v1/media`` with ``{"ref": "img#3"}``, or ``"chat"`` for the group's whole stored chat → the bytes,
+- ``POST /v1/media`` with ``{"ref": "img#3"}``, or ``"chat?days=7"`` for the group's stored chat → the bytes,
   ``Content-Type`` and ``X-Ygg-File-Name`` (percent-encoded UTF-8); 400 not an image or file, 403 chat not allowed,
-  404 unknown ref, 413 too big, 429 call limit reached.
+  404 unknown ref, 413 too big, 422 bad chat conditions, 429 call limit reached.
 
 What a token may do and how a call runs is :mod:`yggdrasil.agent.bridge`.
 """
 
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
 
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
+from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 from yggdrasil.core.log import LOGGER
@@ -41,7 +41,7 @@ class Refused(Exception):
 
 @dataclass(frozen=True, slots=True)
 class Media:
-    data: bytes
+    data: bytes | AsyncIterator[bytes]  # an iterator is sent as it comes: it may be more than fits in memory
     name: str  # a plain file name
     content_type: str
 
@@ -148,7 +148,10 @@ async def media(request: Request) -> Response:
         media = await _bridge().fetch_media(grant, body.get("ref") if isinstance(body, dict) else None)
     except Exception as e:
         return _failed(e)
-    return Response(media.data, media_type=media.content_type, headers={NAME_HEADER: quote(media.name, safe="")})
+    headers = {NAME_HEADER: quote(media.name, safe="")}
+    if isinstance(media.data, bytes):
+        return Response(media.data, media_type=media.content_type, headers=headers)
+    return StreamingResponse(media.data, media_type=media.content_type, headers=headers)
 
 
 def routes() -> list[Route]:
