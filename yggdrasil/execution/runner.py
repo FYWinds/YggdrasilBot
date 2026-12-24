@@ -44,7 +44,7 @@ class RunPorts:
     model: Callable[..., ResolvedModel] = chat_model
     moderate: Callable[..., Awaitable[Verdict]] = moderate
     react: Callable[..., Awaitable[None]] = react
-    say: Callable[..., Awaitable[None]] = send_reply_text
+    say: Callable[..., Awaitable[int]] = send_reply_text
     start_row: Callable[..., Awaitable[UUID]] = record.start_row
     progress_row: Callable[..., Awaitable[None]] = record.progress_row
     finish_row: Callable[..., Awaitable[None]] = record.finish_row

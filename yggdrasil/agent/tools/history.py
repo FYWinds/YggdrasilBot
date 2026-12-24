@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Literal
 
 from pydantic_ai import RunContext
 
+from yggdrasil.agent import background
 from yggdrasil.agent.context import chat_line, chat_tail, reply_targets
 from yggdrasil.agent.deps import Deps
 from yggdrasil.agent.tools.base import chat_tool, people_for, resolve_ref
@@ -103,7 +104,12 @@ async def recent_chat(ctx: RunContext[Deps], minutes: int = 30) -> str:
     if ctx.deps.group_id is None:
         raise ToolError("私聊里没有群聊记录")
     cfg = ctx.deps.settings.context
-    msgs = await recent_messages(ctx.deps.group_id, limit=cfg.recent_messages, minutes=min(max(minutes, 1), 24 * 60))
+    msgs = await recent_messages(
+        ctx.deps.group_id,
+        limit=cfg.recent_messages,
+        minutes=min(max(minutes, 1), 24 * 60),
+        since=ctx.deps.chat_since or await background.since(ctx.deps.group_id),
+    )
     if not msgs:
         return "这段时间没有聊天记录"
     lines = await _chat_lines(ctx, msgs)

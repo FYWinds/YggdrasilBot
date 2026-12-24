@@ -181,6 +181,19 @@ async def _chat(qq: QQ, incoming: Incoming, resolved: Resolved) -> None:
     await run(qq, incoming, resolved, "chat", resolved.args)
 
 
+async def _clear(qq: QQ, incoming: Incoming, resolved: Resolved) -> None:
+    """The group's chat up to here stays out of its requests; what follows the command is one."""
+    from yggdrasil.agent import background
+
+    if incoming.group_id is None:
+        return
+    await background.cut(incoming.group_id, incoming.time)
+    if resolved.args or normalize(incoming.segments).attachments:
+        await _chat(qq, incoming, resolved)
+    else:
+        await _say(qq, incoming, "好，之后回答不再带上这条之前的群聊。以前的内容还在，要用就让我去搜。")
+
+
 async def _say(qq: QQ, incoming: Incoming, text: str) -> None:
     """Answer a command with a line of text, where it was given."""
     from yggdrasil.delivery.send import send_text
@@ -282,6 +295,7 @@ async def _ops(qq: QQ, incoming: Incoming, resolved: Resolved) -> None:
 HANDLERS: dict[str, Callable[[QQ, Incoming, Resolved], Coroutine[Any, Any, None]]] = {
     "tldr": _tldr,
     "chat": _chat,
+    "context.clear": _clear,
     "privacy.optout": _optout,
     "privacy.optin": _optin,
     "privacy.forget": _forget,

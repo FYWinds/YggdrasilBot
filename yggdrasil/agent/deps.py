@@ -2,6 +2,7 @@
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from yggdrasil.media.handles import Handle, Handles
@@ -69,6 +70,7 @@ class Deps:
     text_only: bool = False
     bridge: "RunBridge | None" = None  # the run's tool bridge token, issued by its first sh / py call (agent.bridge)
     ops: OpsState | None = None  # management-tool state (ops runs and superuser chat runs)
+    chat_since: datetime | None = None  # recent_chat shows nothing older (agent.background)
 
     @property
     def actor(self) -> str:

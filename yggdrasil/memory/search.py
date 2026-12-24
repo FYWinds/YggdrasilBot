@@ -133,15 +133,19 @@ def _visible(group_id: int) -> tuple[Any, ...]:
 # --- raw messages -----------------------------------------------------------------------------
 
 
-async def recent_messages(group_id: int, *, limit: int = 40, minutes: int = 0) -> list[MessageView]:
+async def recent_messages(
+    group_id: int, *, limit: int = 40, minutes: int = 0, since: datetime | None = None
+) -> list[MessageView]:
     """The last ``limit`` messages, extended to everything from the last ``minutes`` minutes
-    (capped at 300). Chronological."""
+    (capped at 300), none sent before ``since``. Chronological."""
     newest_first = select(*CHAT_COLUMNS).where(*_visible(group_id)).order_by(Message.sent_at.desc(), Message.id.desc())
+    if since is not None:
+        newest_first = newest_first.where(Message.sent_at >= since)
     async with get_session() as session:
         rows = list((await session.execute(newest_first.limit(limit))).all()) if limit > 0 else []
         if minutes > 0:
-            since = datetime.now(UTC) - timedelta(minutes=minutes)
-            windowed = await session.execute(newest_first.where(Message.sent_at >= since).limit(RECENT_CAP))
+            window = datetime.now(UTC) - timedelta(minutes=minutes)
+            windowed = await session.execute(newest_first.where(Message.sent_at >= window).limit(RECENT_CAP))
             seen = {r[0] for r in rows}
             rows.extend(r for r in windowed.all() if r[0] not in seen)
     views = sorted((_view(r) for r in rows), key=lambda v: (v.sent_at, v.id))
@@ -575,15 +579,13 @@ def _topic_view(t: Topic) -> TopicView:
     )
 
 
-async def open_topics(group_id: int, limit: int = 5) -> list[TopicView]:
-    """Open topics, most recently active first."""
+async def open_topics(group_id: int, limit: int = 5, *, since: datetime | None = None) -> list[TopicView]:
+    """Open topics, most recently active first; none that began before ``since``."""
+    query = select(Topic).where(Topic.group_id == group_id, Topic.status == "open")
+    if since is not None:
+        query = query.where(Topic.start_at >= since)
     async with get_session() as session:
-        rows = await session.scalars(
-            select(Topic)
-            .where(Topic.group_id == group_id, Topic.status == "open")
-            .order_by(Topic.end_at.desc())
-            .limit(limit)
-        )
+        rows = await session.scalars(query.order_by(Topic.end_at.desc()).limit(limit))
         return [_topic_view(t) for t in rows]
 
 

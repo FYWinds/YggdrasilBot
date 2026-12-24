@@ -302,10 +302,12 @@ async def build_context(
     workspace: bool = False,
     recall: bool | None = None,
     held: str | None = None,
+    since: datetime | None = None,
 ) -> BuiltContext:
     """``workspace``: this run has the sandbox suite, so list the group's workspaces (the model picks one).
     ``recall``: the request replies to one of the bot's messages, and whether the speaker may have it recalled.
-    ``held``: the management calls waiting for the requester's confirmation (``ops.skill``)."""
+    ``held``: the management calls waiting for the requester's confirmation (``ops.skill``).
+    ``since``: no recent chat from before, nor topics that began before (``agent.background``)."""
     from yggdrasil.memory import search
 
     handles = Handles()
@@ -336,7 +338,9 @@ async def build_context(
     if group_id is not None and (background or bare_tldr):
         try:
             # Looked up through the module: devtools.seed swaps search.recent_messages to replay past triggers.
-            recent = await search.recent_messages(group_id, limit=cfg.recent_messages, minutes=cfg.recent_minutes)
+            recent = await search.recent_messages(
+                group_id, limit=cfg.recent_messages, minutes=cfg.recent_minutes, since=since
+            )
         except Exception:
             LOGGER.exception("recent_messages failed")
     quoted_row = await _quoted_row(group_id, target) if quoted else None
@@ -412,7 +416,7 @@ async def build_context(
                 blocks.add("群内黑话", "\n".join(f"- {t.term}：{t.definition}" for t in hits))
         if cfg.include_open_topics and background:
             try:
-                topics = await search.open_topics(group_id, limit=5)
+                topics = await search.open_topics(group_id, limit=5, since=since)
             except Exception:
                 LOGGER.exception("open_topics failed")
                 topics = []

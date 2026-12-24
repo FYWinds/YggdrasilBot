@@ -11,6 +11,7 @@ from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.messages import ModelMessage, UserContent
 from pydantic_ai.usage import UsageLimits
 
+from yggdrasil.agent import background
 from yggdrasil.agent.budget import ToolBudget
 from yggdrasil.agent.deps import Deps, Handles
 from yggdrasil.agent.repair import ReplyRepair
@@ -171,23 +172,27 @@ async def run_reply(
 
 
 async def notify_refusal(executor: RunExecutor, exc: Exception) -> bool:
-    """Explain a provider content-filter refusal in chat when configured; returns whether a notice was sent."""
+    """Explain a provider content-filter refusal in chat when configured; returns whether a notice was sent. A reply
+    to the request or the notice is then answered without the group's chat (``agent.background``)."""
     told = refusal(exc)
-    if told is None or not executor.settings.interaction.refusal_notice:
+    if told is None:
         return False
-    text = "模型拒绝了这个请求" + (f"（{told.category}）" if told.category else "")
-    if told.explanation:
-        text += f"：{told.explanation[:500]}"
-    try:
-        await _say(executor, text)
-    except Exception:
-        LOGGER.exception("refusal notice failed")
-        return False
-    return True
+    notice: int | None = None
+    if executor.settings.interaction.refusal_notice:
+        text = "模型拒绝了这个请求" + (f"（{told.category}）" if told.category else "")
+        if told.explanation:
+            text += f"：{told.explanation[:500]}"
+        try:
+            notice = await _say(executor, text)
+        except Exception:
+            LOGGER.exception("refusal notice failed")
+    if executor.group_id is not None:
+        await background.refused(executor.group_id, executor.trigger_message_id, notice)
+    return notice is not None
 
 
-async def _say(executor: RunExecutor, text: str) -> None:
-    await executor.ports.say(
+async def _say(executor: RunExecutor, text: str) -> int:
+    return await executor.ports.say(
         executor.qq,
         group_id=executor.group_id,
         user_id=executor.user_id,

@@ -2,8 +2,8 @@
 read the context, set the agent up, then hand over to ``pipeline.reply``."""
 
 import contextlib
-from dataclasses import dataclass
-from datetime import timedelta
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Literal
 from uuid import UUID
@@ -12,6 +12,7 @@ from pydantic_ai import Tool
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.messages import ModelMessage, ModelRequest, SystemPromptPart
 
+from yggdrasil.agent import background
 from yggdrasil.agent.context import BuiltContext, build_context, build_followup_context
 from yggdrasil.agent.deps import Deps, Handles, OpsState, QuotedMessage
 from yggdrasil.agent.permissions import Role, may_recall, speaker_role
@@ -34,7 +35,7 @@ from yggdrasil.pipeline import session as sessions
 from yggdrasil.pipeline.prompt import instructions, now_text, switch_note, workspace_rules
 from yggdrasil.pipeline.reply import notify_refusal, run_reply
 from yggdrasil.qq.client import QQ
-from yggdrasil.qq.model import Incoming
+from yggdrasil.qq.model import Incoming, Message, Sender
 from yggdrasil.qq.state import identity
 from yggdrasil.runtime import snapshot
 from yggdrasil.sandbox import Session, manager
@@ -96,6 +97,7 @@ class _Plan:
     recallable: bool  # the asker may have it recalled
     shape: plan.Shape
     held: str | None  # what waits for this superuser's confirmation, when the request confirms
+    since: datetime | None  # the group's chat before this stays out (``agent.background``)
 
 
 @dataclass(frozen=True, slots=True)
@@ -208,6 +210,12 @@ class Invocator:
     async def _plan(self) -> _Plan:
         bot_id = (await identity(self.qq)).self_id
         answer = self._replied_bot_message(bot_id)
+        since = await background.since(self.group_id) if self.group_id is not None else None
+        if (refused := await self._refused_request()) is not None:
+            since = datetime.fromtimestamp(self.incoming.time, UTC)
+            if self.incoming.reply != refused:
+                # The reply is to the notice: what it is about is the request that got no answer.
+                self.incoming, answer = replace(self.incoming, reply=refused), None
         recallable = (
             answer is not None
             and self.group_id is not None
@@ -218,12 +226,27 @@ class Invocator:
             self.settings,
             self.group_id,
             superuser=self.role == "superuser",
-            session=await self._session(answer),
+            session=await self._session(answer, since),
             suite=plan.suite_gate(self.settings, self.group_id),
             pins=pins,
         )
         held = await ops_skill.held(shape.skills, self.user_id, self.request_text or self.incoming.text)
-        return _Plan(bot_id, answer, recallable, shape, held)
+        return _Plan(bot_id, answer, recallable, shape, held, since)
+
+    async def _refused_request(self) -> Message | None:
+        """The request this one replies to, directly or through the bot's notice, when the provider refused it. The
+        replied message itself when the history doesn't have the request (any more)."""
+        r = self.incoming.reply
+        if self.group_id is None or r is None:
+            return None
+        request_id = await background.refused_request(self.group_id, r.message_id)
+        if request_id is None or request_id == r.message_id:
+            return None if request_id is None else r
+        m = await find_by_qq_id(self.group_id, request_id)
+        if m is None:
+            return r
+        sender = Sender(m.user_id, m.sender_name)
+        return Message(m.qq_message_id, self.group_id, sender, int(m.sent_at.timestamp()), m.segments or [])
 
     def _replied_bot_message(self, self_id: int) -> int | None:
         r = self.incoming.reply
@@ -231,12 +254,12 @@ class Invocator:
             return None
         return r.message_id
 
-    async def _session(self, answer: int | None) -> sessions.Session | None:
+    async def _session(self, answer: int | None, since: datetime | None) -> sessions.Session | None:
         minutes = self.settings.context.continue_minutes
         if answer is None or self.group_id is None or minutes <= 0 or not self.settings.privacy.capture_llm_content:
             return None
         try:
-            found = await sessions.load(self.group_id, answer, timedelta(minutes=minutes))
+            found = await sessions.load(self.group_id, answer, timedelta(minutes=minutes), since)
         except Exception:
             LOGGER.exception("session lookup failed")
             return None
@@ -268,6 +291,7 @@ class Invocator:
             workspace=p.shape.sandbox,
             recall=None if p.answer is None else p.recallable,
             held=p.held,
+            since=p.since,
         )
 
     async def _followup_context(self, p: _Plan, session: sessions.Session) -> BuiltContext:
@@ -363,6 +387,7 @@ class Invocator:
             sandbox=self._sandbox,
             workspace_rules=workspace_rules,
             ops=ops,
+            chat_since=p.since,
         )
 
     async def _keep_session(
