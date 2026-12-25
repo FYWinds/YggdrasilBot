@@ -8,6 +8,7 @@ from datetime import UTC, datetime, time, timedelta
 from typing import Any
 
 import pytest
+from pydantic_ai.exceptions import ContentFilterError
 from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from sqlalchemy import select
@@ -220,6 +221,27 @@ async def test_topics_an_answer_rates_nothing_of_or_leaves_out_stay_unrated_for_
     assert [title for _, title in _TOPIC_LINE.findall(prompts[3])] == ["构建修好了", "斗图"]
     assert (rest["failed"], rest["topics_scored"]) == (0, 2)
     assert all(t.importance is not None for t in (await _topics()).values())
+
+
+async def test_topics_the_model_refuses_to_rate_do_not_hold_up_older_ones(
+    group_settings: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    group_settings({GROUP: {}})
+    monkeypatch.setattr(curation, "TOPIC_BATCH", 1)
+    refused = await _topic("被拒的", ago=timedelta(hours=1))
+    older = await _topic("旧闻", ago=timedelta(hours=2))
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        shown = {title: int(i) for i, title in _TOPIC_LINE.findall(prompt_of(messages))}
+        if "被拒的" in shown:
+            raise ContentFilterError("Content filter triggered. Finish reason: 'refusal'")
+        return _answer(info, {"scores": [{"id": i, "importance": 4} for i in shown.values()]})
+
+    with llm.override_models(memory_topic=streaming_model(respond)):
+        stats = await curation.curate_group(GROUP)
+    assert (stats["failed"], stats["topics_scored"]) == (1, 1)
+    rows = await _topics()
+    assert (rows[refused].scored_at, rows[older].importance) == (None, 4)
 
 
 # --- facts ----------------------------------------------------------------------------------------

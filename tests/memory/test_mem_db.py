@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from itertools import count
 
 import pytest
-from pydantic_ai.exceptions import IncompleteToolCall
+from pydantic_ai.exceptions import ContentFilterError, IncompleteToolCall
 from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from sqlalchemy import select, update
@@ -231,6 +231,73 @@ async def test_consolidation_halves_windows_that_overflow_the_output(
     assert [tuple(s) for s in spans] == [(ids[0], ids[3]), (ids[4], ids[7])]
 
 
+async def test_consolidation_gets_past_what_the_model_refuses(group_settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    memory = {"topic_min_new_messages": 3, "topic_window_messages": 8, "topic_close_after_minutes": 60}
+    group_settings({TOPIC_GROUP: {"memory": memory | {"topic_archive_below_messages": 0}}})
+    monkeypatch.setattr(topics, "MIN_WINDOW_MESSAGES", 2)
+    h, m = timedelta(hours=1), timedelta(minutes=1)
+    old = await _topic(TOPIC_GROUP, [await _insert(TOPIC_GROUP, 1, "旧话题的消息", ago=5 * h)], closed_ago=None)
+    async with get_session() as session:
+        first = await session.scalar(select(Topic.last_msg_id).where(Topic.id == old))
+        session.add(PipelineState(pipeline="topic", group_id=TOPIC_GROUP, last_msg_id=first))
+    asked: list[tuple[bool, list[int]]] = []
+    refused: set[int] = set()
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        prompt = prompt_of(messages)
+        window = [int(i) for i in re.findall(r"^#(\d+) ", prompt, re.M)]
+        with_topics = f"话题 {old}「" in prompt
+        asked.append((with_topics, window))
+        if with_topics or refused & set(window):
+            raise ContentFilterError("Content filter triggered. Finish reason: 'refusal'")
+        op = {"op": "new", "title": "闲聊", "summary": "随便聊", "message_ids": window}
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, json.dumps({"ops": [op]}))])
+
+    async def linked() -> set[int]:
+        async with get_session() as session:
+            rows = await session.scalars(select(TopicMessage.message_id).join(Topic).where(Topic.id != old))
+            return set(rows)
+
+    # Refused only together with the open topic: nothing is lost, and the idle topic closes, so it is not shown again.
+    ids = [await _insert(TOPIC_GROUP, 1 + i % 2, f"第{i}条", ago=(30 - i) * m) for i in range(4)]
+    with llm.override_models(memory_topic=streaming_model(respond)):
+        stats = await consolidate_group(TOPIC_GROUP)
+    assert (stats["messages"], stats["skipped"], stats["closed"]) == (4, 0, 1)
+    assert [len(window) for with_topics, window in asked if not with_topics] == [4]
+    assert await linked() == set(ids)
+
+    # Refused on its own: only the smallest window around it is left out, what comes before and after is not.
+    more = [await _insert(TOPIC_GROUP, 1 + i % 2, f"又{i}条", ago=(20 - i) * m) for i in range(8)]
+    refused.add(more[3])
+    with llm.override_models(memory_topic=streaming_model(respond)):
+        stats = await consolidate_group(TOPIC_GROUP)
+    assert (stats["messages"], stats["skipped"]) == (6, 2)
+    assert await linked() == set(ids + more) - {more[2], more[3]}
+    async with get_session() as session:
+        state = await session.get(PipelineState, ("topic", TOPIC_GROUP))
+    assert state is not None
+    assert state.last_msg_id == more[-1]
+
+
+async def test_a_topic_whose_rewrite_is_refused_goes(group_settings) -> None:
+    # It lost a message to a recall, which its summary may still tell.
+    group_settings({TOPIC_GROUP: {"memory": {"topic_min_new_messages": 3}}})
+    said = [await _insert(TOPIC_GROUP, 1, text, ago=timedelta(minutes=5)) for text in ("留下的", "撤回的")]
+    topic_id = await _topic(TOPIC_GROUP, said, closed_ago=None)
+    async with get_session() as session:
+        await session.execute(update(Message).where(Message.id == said[1]).values(recalled=True))
+        await session.execute(update(Topic).where(Topic.id == topic_id).values(dirty=True))
+    with llm.override_models(memory_topic=streaming_model(_refuse)):
+        stats = await consolidate_group(TOPIC_GROUP)
+    assert (stats["recomputed"], stats["deleted"]) == (0, 1)
+    async with get_session() as session:
+        assert await session.get(Topic, topic_id) is None
+
+
+def _refuse(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+    raise ContentFilterError("Content filter triggered. Finish reason: 'refusal'")
+
+
 async def _topic(group_id: int, msg_ids: list[int], *, closed_ago: timedelta | None) -> int:
     async with get_session() as session:
         sent = dict((await session.execute(select(Message.id, Message.sent_at).where(Message.id.in_(msg_ids)))).all())
@@ -291,6 +358,28 @@ async def test_profiles_consume_topics_in_close_order(group_settings) -> None:
     assert "攀岩" in prompts[-1]
     assert "猫" not in prompts[-1]
     assert await run() == 0
+
+
+async def test_a_refused_profile_update_keeps_the_profile_and_moves_on(group_settings) -> None:
+    group_settings({PROFILE_GROUP: {"memory": {"profile_min_messages": 2}}})
+    h, m = timedelta(hours=1), timedelta(minutes=1)
+    async with get_session() as session:
+        session.add(UserProfile(group_id=PROFILE_GROUP, user_id=1, summary="养猫的", interests=["猫"], traits=["细心"]))
+    said = [await _insert(PROFILE_GROUP, 1, text, ago=3 * h) for text in ("被拒的一句", "被拒的两句")]
+    await _topic(PROFILE_GROUP, said, closed_ago=30 * m)
+    with llm.override_models(memory_profile=streaming_model(_refuse)):
+        assert (await profiles.update_group(PROFILE_GROUP))["failed"] == 0
+    async with get_session() as session:
+        profile = await session.get(UserProfile, (PROFILE_GROUP, 1))
+    assert profile is not None
+    assert (profile.summary, profile.interests, profile.traits) == ("养猫的", ["猫"], ["细心"])
+
+    later = [await _insert(PROFILE_GROUP, 1, text, ago=h) for text in ("我在练攀岩", "攀岩馆周末人多")]
+    await _topic(PROFILE_GROUP, later, closed_ago=10 * m)
+    prompts: list[str] = []
+    assert await _profiled(prompts) == 1
+    assert "攀岩" in prompts[-1]
+    assert "被拒的" not in prompts[-1]
 
 
 async def _profiled(prompts: list[str]) -> int:
