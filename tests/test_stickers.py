@@ -13,7 +13,7 @@ from sqlalchemy import select
 from tests.support.files import png
 from tests.support.groups import fresh_group
 from tests.support.models import streaming_model
-from yggdrasil.db.models import Sticker, StickerBlob, StickerUsage
+from yggdrasil.db.models import Sticker, StickerBlob, StickerUsage, TranscriptBlob
 from yggdrasil.db.session import get_session
 from yggdrasil.ingest.writer import IncomingMessage, IngestWriter
 from yggdrasil.memory import llm
@@ -21,6 +21,8 @@ from yggdrasil.runtime import Snapshot
 from yggdrasil.stickers import collect, tagging
 from yggdrasil.stickers.collect import COLLECTOR, TOO_LARGE, PendingFetch
 from yggdrasil.tools.errors import ToolError
+from yggdrasil.transcript import store
+from yggdrasil.transcript.notes import Blob, blob_id
 
 pytestmark = pytest.mark.db
 
@@ -123,6 +125,24 @@ async def test_sightings_count_per_group_and_the_image_is_saved_once(fetches: di
     await _ingest(_msg(GROUP_B, _sticker_seg(x)))
     assert (await _sticker(x)).seen_count == 4
     assert fetches["calls"] == [x]  # already saved: no second download
+
+
+@pytest.mark.parametrize("shown_first", [True, False])
+async def test_a_sticker_a_run_showed_is_stored_once_and_still_found(
+    fetches: dict[str, list[Any]], shown_first: bool
+) -> None:
+    ref, other, sha = _sha1(), png(size=(5, 5)), blob_id(PNG)
+    shown = {sha: Blob(PNG, "image/png"), blob_id(other): Blob(other, "image/png")}
+    if shown_first:
+        await store.store_blobs(shown)
+    await _ingest(_msg(GROUP_A, _sticker_seg(ref)))
+    await store.store_blobs(shown)
+    async with get_session() as session:
+        kept = set(await session.scalars(select(TranscriptBlob.sha256)))
+    assert kept == {blob_id(other)}
+    assert await store.blob(sha) == Blob(PNG, "image/png")
+    assert await store.blob(blob_id(other)) == Blob(other, "image/png")
+    assert await store.blob("not a hash") is None
 
 
 async def test_failed_download_is_retried_on_the_next_sighting_but_an_oversized_one_is_not(

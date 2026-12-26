@@ -196,7 +196,8 @@ class Transcript(Base):
 
 
 class TranscriptBlob(Base):
-    """An image a transcript shows (prompt images, tool results, renders), stored once per content hash."""
+    """An image a transcript shows (prompt images, tool results, renders), stored once per content hash. Stickers are
+    not here: ``sticker_blobs`` has them (``transcript.store.blob`` looks in both)."""
 
     __tablename__ = "transcript_blobs"
 
