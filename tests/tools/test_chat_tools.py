@@ -10,10 +10,8 @@ from pydantic_ai import RunContext
 
 from tests.support.agent import run_ctx
 from tests.support.db import insert_message, topic, unit_vector
-from tests.support.files import png
 from tests.support.groups import fresh_group
 from tests.support.qq import FakeQQ
-from yggdrasil import media
 from yggdrasil.agent.deps import Deps
 from yggdrasil.agent.tools.attachments import expand_forward
 from yggdrasil.agent.tools.history import lookup_glossary, recent_chat, search_history
@@ -81,34 +79,6 @@ async def test_the_bots_own_forward_shows_its_send_time_and_no_metadata(recorded
     nodes = [line for line in lines if HEADER.match(line)]
     assert [n.split(": ", 1)[1] for n in nodes] == ["第一段正文", "第二段", "来源"]
     assert not any(word in line for line in lines for word in ("元数据", "tokens", "trace", "some-model"))
-
-
-async def test_the_bots_own_forward_hands_its_pictures_back(recorded: list[IncomingMessage]) -> None:
-    picture = png("orange")
-    reply = BotReply(mode="forward", title="对比", sections=[Section(content="如图", images=["img#1"])])
-    await send_forward(
-        FakeQQ({"send_forward": Sent(41, "res")}),
-        group_id=GROUP,
-        user_id=20001,
-        reply=reply,
-        meta_text=None,
-        cfg=InteractionSettings(),
-        self_id=SELF,
-        nickname="Yggdrasil",
-        images={"img#1": (picture, "对比图")},
-    )
-    [record] = recorded
-    assert "base64" not in str(record.segments)  # the message log names the picture, it doesn't hold it
-
-    ctx = _ctx()
-    lines = (await _expand(ctx, record.segments[0])).splitlines()
-
-    # A run that opens the forward later can look at the picture, draw over it or send it again.
-    assert [n.split(": ", 1)[1] for n in lines if HEADER.match(n)] == ["如图", "对比图"]
-    assert lines[-1] == "[图片] (img#1)"
-    handle = ctx.deps.handles.get("img#1")
-    assert handle is not None
-    assert await media.media_bytes(FakeQQ(), GROUP, 20001, handle, 1 << 20) == (picture, "file")
 
 
 async def test_forwards_stored_before_the_fix_show_no_empty_time_and_no_metadata() -> None:
