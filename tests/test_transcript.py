@@ -33,8 +33,9 @@ from yggdrasil.media import keep_context_images, model_image
 from yggdrasil.moderation import image as image_moderation
 from yggdrasil.qq.model import QQError
 from yggdrasil.settings import Settings
+from yggdrasil.transcript import store
 from yggdrasil.transcript.capture import TranscriptRecorder, entries, take_side_calls
-from yggdrasil.transcript.notes import TraceNotes, blob_id
+from yggdrasil.transcript.notes import Blob, TraceNotes, blob_id
 from yggdrasil.transcript.schema import Entry, ImagePart, QQContextDisplay, QQMessage
 from yggdrasil.transcript.schema import ToolCallPart as TcPart
 
@@ -344,3 +345,30 @@ async def test_a_picture_moderated_outside_any_tool_shows_after_the_conversation
     [call] = event.calls or []
     assert _kinds(call.entries) == ["system", "user", "request", "assistant"]
     assert call.entries[3].parts[0].text == "UNSAFE: gore"  # pyright: ignore[reportAttributeAccessIssue]
+
+
+def _png(*frames: Image.Image) -> bytes:
+    out = io.BytesIO()
+    frames[0].save(out, "PNG", save_all=len(frames) > 1, append_images=frames[1:])
+    return out.getvalue()
+
+
+def test_a_kept_png_becomes_a_webp_unless_that_would_lose_something() -> None:
+    photo = Image.effect_mandelbrot((400, 300), (-3, -2.5, 2, 2.5), 100).convert("RGB")
+    kept = store.smaller(Blob(_png(photo), "image/png"))
+    with Image.open(io.BytesIO(kept.data)) as img:
+        assert (kept.mime, img.format, img.size) == ("image/webp", "WEBP", (400, 300))
+
+    glass = photo.convert("RGBA")
+    glass.putalpha(Image.linear_gradient("L").resize(photo.size))
+    with Image.open(io.BytesIO(store.smaller(Blob(_png(glass), "image/png")).data)) as img:
+        assert img.format == "WEBP"
+        assert img.convert("RGBA").getchannel("A").getextrema() == glass.getchannel("A").getextrema()
+
+    for as_it_is in (
+        Blob(_png(photo, photo.rotate(90)), "image/png"),  # an animation
+        Blob(_png(Image.new("RGB", (20, 16384))), "image/png"),  # longer than a WebP can be
+        Blob(PNG, "image/png"),  # broken
+        Blob(b"GIF89a", "image/gif"),
+    ):
+        assert store.smaller(as_it_is) is as_it_is

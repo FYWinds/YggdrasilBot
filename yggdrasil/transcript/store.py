@@ -7,12 +7,14 @@ never raises into the caller: a transcript is a record, not part of the reply.
 
 import asyncio
 import contextlib
+import io
 import json
 import socket
 from collections.abc import Awaitable, Callable
 from typing import Any
 from uuid import UUID
 
+from PIL import Image
 from sqlalchemy import Text, func, literal_column, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
@@ -71,23 +73,42 @@ async def _names(group_id: int | None, messages: list[QQMessage]) -> dict[str, s
 
 # As ``ix_sticker_blobs_sha256`` spells it.
 _STICKER_SHA256 = literal_column("encode(sha256(sticker_blobs.data), 'hex')", Text)
+# 40 of prod's PNGs (2026-12-26): 17.2 MB as they were, 3.2 MB like this, 10 MB as lossless WebP.
+_WEBP_QUALITY = 85
+
+
+def smaller(picture: Blob) -> Blob:
+    """A PNG as WebP when that is smaller; anything else, animations included, as it is. CPU-bound: call it in a
+    thread."""
+    if picture.mime != "image/png":
+        return picture
+    try:
+        with Image.open(io.BytesIO(picture.data)) as img:
+            if getattr(img, "is_animated", False):
+                return picture
+            out = io.BytesIO()
+            img.convert("RGBA" if img.has_transparency_data else "RGB").save(out, "WEBP", quality=_WEBP_QUALITY)
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):  # broken, or too large for WebP
+        return picture
+    data = out.getvalue()
+    return Blob(data, "image/webp") if len(data) < len(picture.data) else picture
 
 
 async def store_blobs(blobs: dict[str, Blob]) -> None:
-    """Keep these pictures, except stickers: ``sticker_blobs`` has those already (:func:`blob` finds them there)."""
+    """Keep these pictures under the hash they came with, PNGs re-encoded (:func:`smaller`). Not stickers:
+    ``sticker_blobs`` has those already (:func:`blob` finds them there)."""
     if not blobs:
         return
+    stickers = select(_STICKER_SHA256).select_from(StickerBlob).where(_STICKER_SHA256.in_(blobs))
+    kept = select(TranscriptBlob.sha256).where(TranscriptBlob.sha256.in_(blobs))
     async with get_session() as session:
-        known = select(_STICKER_SHA256).select_from(StickerBlob).where(_STICKER_SHA256.in_(blobs))
-        stickers = set(await session.scalars(known))
-        rows = [
-            {"sha256": sha, "mime": b.mime, "size": len(b.data), "data": b.data}
-            for sha, b in blobs.items()
-            if sha not in stickers
-        ]
-        if rows:
-            insert = pg_insert(TranscriptBlob).values(rows)
-            await session.execute(insert.on_conflict_do_nothing(index_elements=["sha256"]))
+        known = set(await session.scalars(stickers)) | set(await session.scalars(kept))
+    new = {sha: await asyncio.to_thread(smaller, b) for sha, b in blobs.items() if sha not in known}
+    if not new:
+        return
+    rows = [{"sha256": sha, "mime": b.mime, "size": len(b.data), "data": b.data} for sha, b in new.items()]
+    async with get_session() as session:
+        await session.execute(pg_insert(TranscriptBlob).values(rows).on_conflict_do_nothing(index_elements=["sha256"]))
 
 
 async def build_context(notes: TraceNotes, group_id: int | None, items: list[Entry]) -> dict[str, Any]:

@@ -196,8 +196,9 @@ class Transcript(Base):
 
 
 class TranscriptBlob(Base):
-    """An image a transcript shows (prompt images, tool results, renders), stored once per content hash. Stickers are
-    not here: ``sticker_blobs`` has them (``transcript.store.blob`` looks in both)."""
+    """An image a transcript shows (prompt images, tool results, renders), stored once, under the hash of the bytes the
+    run had: a PNG is kept as WebP (``transcript.store.smaller``), so ``data`` need not hash to ``sha256``. Stickers
+    are not here: ``sticker_blobs`` has them (``transcript.store.blob`` looks in both)."""
 
     __tablename__ = "transcript_blobs"
 

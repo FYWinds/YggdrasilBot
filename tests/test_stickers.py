@@ -10,7 +10,7 @@ from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from sqlalchemy import select
 
-from tests.support.files import png
+from tests.support.files import color_of, png
 from tests.support.groups import fresh_group
 from tests.support.models import streaming_model
 from yggdrasil.db.models import Sticker, StickerBlob, StickerUsage, TranscriptBlob
@@ -131,7 +131,7 @@ async def test_sightings_count_per_group_and_the_image_is_saved_once(fetches: di
 async def test_a_sticker_a_run_showed_is_stored_once_and_still_found(
     fetches: dict[str, list[Any]], shown_first: bool
 ) -> None:
-    ref, other, sha = _sha1(), png(size=(5, 5)), blob_id(PNG)
+    ref, other, sha = _sha1(), png("blue", size=(300, 300)), blob_id(PNG)
     shown = {sha: Blob(PNG, "image/png"), blob_id(other): Blob(other, "image/png")}
     if shown_first:
         await store.store_blobs(shown)
@@ -141,7 +141,9 @@ async def test_a_sticker_a_run_showed_is_stored_once_and_still_found(
         kept = set(await session.scalars(select(TranscriptBlob.sha256)))
     assert kept == {blob_id(other)}
     assert await store.blob(sha) == Blob(PNG, "image/png")
-    assert await store.blob(blob_id(other)) == Blob(other, "image/png")
+    found = await store.blob(blob_id(other))
+    assert found is not None
+    assert (found.mime, color_of(found.data)) == ("image/webp", "blue")
     assert await store.blob("not a hash") is None
 
 
