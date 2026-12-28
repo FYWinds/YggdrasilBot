@@ -139,7 +139,12 @@ async def raw_file(
 
 def cn_time(moment: datetime) -> str:
     """``moment`` in China time, labelled: models otherwise mix it up with the UTC times of other pages."""
-    return f"{moment.astimezone(CN_TZ):%Y-%m-%d %H:%M}（北京时间）"
+    return f"{cn_minute(moment)}（北京时间）"
+
+
+def cn_minute(moment: datetime) -> str:
+    """``moment`` in China time without the label, for a card."""
+    return f"{moment.astimezone(CN_TZ):%Y-%m-%d %H:%M}"
 
 
 def cn_datetime(stamp: object) -> str:

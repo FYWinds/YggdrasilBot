@@ -6,20 +6,20 @@ import io
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urljoin
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from markupsafe import Markup, escape
 from PIL import Image, ImageOps
 
 from yggdrasil.core.log import LOGGER
+from yggdrasil.linkcard.content import Content
 from yggdrasil.media import IMAGE_MAX_DOWNLOAD, download
-from yggdrasil.tools import x
-from yggdrasil.xcard.content import Content
 
 _PHOTO_SIDE = 1200  # the card is 1200 device pixels wide
 _AVATAR_SIDE = 96
 _URL_CHARS = 36
-_MARKED = re.compile(r"https?://[^\s<>\"'，。！？、）」』]+|(?<![\w@/])@\w{1,15}|(?<![\w#&/])#\w+")
+_MARKED = re.compile(r"https?://[^\s<>\"'，。！？、（）」』]+|(?<![\w@/])@[\w-]{1,30}|#\w+#|(?<![\w#&/])#\w+")
 
 _env = Environment(
     loader=FileSystemLoader(Path(__file__).parent),
@@ -40,21 +40,22 @@ class Pictures:
 
 async def load_pictures(content: Content) -> Pictures:
     entries = content.entries()
-    avatars = await asyncio.gather(*(_jpeg(e.post.avatar, _AVATAR_SIDE) for e in entries))
+    site = urljoin(content.main.post.url, "/")  # Weibo's picture host answers 403 without it
+    avatars = await asyncio.gather(*(_jpeg(e.post.avatar, _AVATAR_SIDE, site) for e in entries))
     photos = await asyncio.gather(
-        *(asyncio.gather(*(_jpeg(m.url, _PHOTO_SIDE) for m in e.photos)) for e in entries),
+        *(asyncio.gather(*(_jpeg(m.url, _PHOTO_SIDE, site) for m in e.photos)) for e in entries),
     )
     return Pictures(list(avatars), [list(p) for p in photos])
 
 
-async def _jpeg(url: str, side: int) -> bytes | None:
+async def _jpeg(url: str, side: int, referer: str) -> bytes | None:
     if not url:
         return None
     try:
-        data = await download(url, IMAGE_MAX_DOWNLOAD, guarded=True)
+        data = await download(url, IMAGE_MAX_DOWNLOAD, guarded=True, referer=referer)
         return await asyncio.to_thread(_shrink, data, side)
     except Exception as e:
-        LOGGER.warning("x card picture {} failed: {!r}", url, e)
+        LOGGER.warning("card picture {} failed: {!r}", url, e)
         return None
 
 
@@ -74,7 +75,7 @@ def _src(jpeg: bytes) -> str:
 
 
 def _marked(text: str) -> Markup:
-    """``text`` escaped, with its links (shortened), mentions and hashtags coloured as X does."""
+    """``text`` escaped, with its links (shortened), mentions and hashtags coloured."""
     out, end = Markup(), 0
     for m in _MARKED.finditer(text):
         shown = m.group()
@@ -91,14 +92,15 @@ def _clock(seconds: float) -> str:
     return f"{minutes}:{rest:02d}"
 
 
-_env.filters |= {"src": _src, "marked": _marked, "clock": _clock, "count": x.count, "when": x.when}
+_env.filters |= {"src": _src, "marked": _marked, "clock": _clock}
 
 
 def page(content: Content, pictures: Pictures, bot_name: str) -> str:
     """The card's HTML: template, style and pictures in one string."""
     entries = content.entries()
     shown = {
-        id(e): {"avatar": avatar, "photos": photos}
+        # No model has seen the avatar of a post it refused.
+        id(e): {"avatar": avatar if not e.withheld else None, "photos": photos}
         for e, avatar, photos in zip(entries, pictures.avatars, pictures.photos, strict=True)
     }
     return _env.get_template("card.html.j2").render(card=content, pictures=lambda e: shown[id(e)], bot_name=bot_name)

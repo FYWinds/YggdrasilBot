@@ -8,8 +8,10 @@ from datetime import UTC, datetime
 import httpx
 
 from yggdrasil.tools.errors import ToolError
+from yggdrasil.tools.post import Block, Count, Icon, Media, Post
 from yggdrasil.tools.web.adapters.common import (
     cn_count,
+    cn_minute,
     cn_time,
     fmt_duration,
     fragment_text,
@@ -20,6 +22,8 @@ from yggdrasil.tools.web.adapters.common import (
 )
 from yggdrasil.tools.web.model import API_USER_AGENT, AdapterResult, Extracted
 
+VIDEO_HOSTS = ("www.bilibili.com", "bilibili.com", "m.bilibili.com")
+SHORT_LINK_HOSTS = ("b23.tv", "www.b23.tv", "bili2233.cn")
 _BILI_VIDEO_RE = re.compile(r"/video/(BV[0-9A-Za-z]{10}|av\d+)", re.IGNORECASE)
 _BILI_GONE_CODES = frozenset({-404, 62002, 62004, 62012})
 _API = "https://api.bilibili.com"
@@ -75,12 +79,17 @@ _BACKTICKS_RE = re.compile(r"`+")
 _CODE_LANG_RE = re.compile(r"[\w#+.-]{1,30}")
 
 
-async def short_link(client: httpx.AsyncClient, url: httpx.URL) -> AdapterResult:
+async def short_link(client: httpx.AsyncClient, url: httpx.URL) -> str | None:
     resp = await client.get(url, follow_redirects=False)
     location = resp.headers.get("location")
     if resp.is_redirect and location:
         return str(resp.url.join(location))
     return None
+
+
+def short_link_key(url: httpx.URL) -> str | None:
+    code = url.path.strip("/")
+    return f"b23.tv/{code}" if code else None
 
 
 async def page(client: httpx.AsyncClient, url: httpx.URL) -> AdapterResult:
@@ -100,9 +109,60 @@ async def page(client: httpx.AsyncClient, url: httpx.URL) -> AdapterResult:
 
 async def video(client: httpx.AsyncClient, url: httpx.URL) -> AdapterResult:
     match = _BILI_VIDEO_RE.search(url.path)
-    if match is None:
+    data = await _view(client, match.group(1)) if match is not None else None
+    if match is None or data is None:
         return None
-    vid = match.group(1)
+    bvid = data.get("bvid") or match.group(1)
+    p = url.params.get("p", "")
+    part = int(p) if p.isdigit() and 0 < int(p) <= len(data.get("pages") or ()) else 1
+    return Extracted(
+        final_url=f"https://www.bilibili.com/video/{bvid}" + (f"?p={part}" if part > 1 else ""),
+        title=str(data.get("title", "")),
+        text=f"{format_bilibili_video(data)}\n\n{await _bilibili_subtitles(client, data, part)}",
+        via="bilibili",
+    )
+
+
+def card_key(url: httpx.URL) -> str | None:
+    match = _BILI_VIDEO_RE.search(url.path)
+    return f"bilibili:{match.group(1)}" if match is not None else None
+
+
+async def card(client: httpx.AsyncClient, url: httpx.URL) -> Post | None:
+    match = _BILI_VIDEO_RE.search(url.path)
+    data = await _view(client, match.group(1)) if match is not None else None
+    return _card_post(data) if data is not None else None
+
+
+def _card_post(data: dict) -> Post:
+    owner, stat = _dict(data.get("owner")), _dict(data.get("stat"))
+    desc = _text(data.get("desc")).strip()
+    section = _text(data.get("tname")) or _text(data.get("tname_v2"))
+    counts: tuple[tuple[Icon, str, str], ...] = (
+        ("plays", "播放", "view"),
+        ("danmaku", "弹幕", "danmaku"),
+        ("likes", "赞", "like"),
+        ("coins", "投币", "coin"),
+        ("favorites", "收藏", "favorite"),
+        ("replies", "评论", "reply"),
+    )
+    cover = _text(data.get("pic")).replace("http://", "https://", 1)
+    pubdate = data.get("pubdate")
+    return Post(
+        site="bilibili",
+        url=f"https://www.bilibili.com/video/{data.get('bvid')}",
+        author=_text(owner.get("name")) or "UP 主",
+        avatar=_text(owner.get("face")).replace("http://", "https://", 1),
+        when=cn_minute(datetime.fromtimestamp(pubdate, UTC)) if pubdate else "",
+        facts=[section] if section else [],
+        blocks=[Block("title", _text(data.get("title"))), Block("text", "" if desc == "-" else desc)],
+        media=[Media("video", cover, duration_s=data.get("duration"))],
+        counts=[Count(icon, label, cn_count(stat[key])) for icon, label, key in counts if key in stat],
+    )
+
+
+async def _view(client: httpx.AsyncClient, vid: str) -> dict | None:
+    """The view API's answer on a video (``BV...`` or ``av...``)."""
     params = {"bvid": vid} if vid[:2].upper() == "BV" else {"aid": vid[2:]}
     resp = await client.get(
         "https://api.bilibili.com/x/web-interface/view", params=params, headers={"User-Agent": API_USER_AGENT}
@@ -116,16 +176,7 @@ async def video(client: httpx.AsyncClient, url: httpx.URL) -> AdapterResult:
         raise ToolError("B 站视频不存在、已删除或需要登录才能看")
     if code != 0 or not isinstance(payload.get("data"), dict):
         return None  # risk control etc.; the generic path may still get something
-    data = payload["data"]
-    bvid = data.get("bvid") or vid
-    p = url.params.get("p", "")
-    part = int(p) if p.isdigit() and 0 < int(p) <= len(data.get("pages") or ()) else 1
-    return Extracted(
-        final_url=f"https://www.bilibili.com/video/{bvid}" + (f"?p={part}" if part > 1 else ""),
-        title=str(data.get("title", "")),
-        text=f"{format_bilibili_video(data)}\n\n{await _bilibili_subtitles(client, data, part)}",
-        via="bilibili",
-    )
+    return payload["data"]
 
 
 async def _bilibili_subtitles(client: httpx.AsyncClient, data: dict, part: int) -> str:

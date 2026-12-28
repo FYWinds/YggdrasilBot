@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 import httpx
 
 from yggdrasil.tools.errors import ToolError
+from yggdrasil.tools.post import Post
 
 # Official JSON APIs (Bilibili in particular) answer 412 to browser user agents without a full
 # cookie fingerprint, but serve honest non-browser clients normally.
@@ -65,7 +66,23 @@ type RemoteFetch = Callable[[str], Awaitable[Extracted | None]]
 
 type AdapterResult = Extracted | str | None
 """An adapter returns the content, a rewritten URL to restart with, or ``None`` to use the generic path."""
-type AdapterFn = Callable[[httpx.AsyncClient, httpx.URL], Awaitable[AdapterResult]]
+type ReaderFn[T] = Callable[[httpx.AsyncClient, httpx.URL], Awaitable[T | str | None]]
+type AdapterFn = ReaderFn[Extracted]
+
+
+@dataclass(frozen=True, slots=True)
+class CardReader:
+    """How a site's links become cards (``yggdrasil.linkcard``)."""
+
+    key: Callable[[httpx.URL], str | None]
+    """What tells the post from others, from its URL alone; ``None`` for a link no card is made of."""
+    read: ReaderFn[Post]
+
+
+@dataclass(frozen=True, slots=True)
+class CardTarget:
+    url: str
+    key: str
 
 
 async def read_capped(chunks: AsyncIterator[bytes], limit: int) -> tuple[bytes, bool]:

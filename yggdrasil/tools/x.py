@@ -12,13 +12,14 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, timezone
-from typing import Any, Literal
+from typing import Any
 
 import httpx
 
 from yggdrasil.core.log import LOGGER
 from yggdrasil.runtime import SearchProviderInfo
 from yggdrasil.tools.errors import ToolError
+from yggdrasil.tools.post import Media, media_label
 from yggdrasil.tools.search import reserve_quota
 
 KIND = "x"
@@ -69,17 +70,6 @@ _SEARCH_PARAMS = {
 _NEWS_FIELDS = "name,summary,category,updated_at,contexts,cluster_posts_results"
 
 type Reserve = Callable[[SearchProviderInfo], Awaitable[bool]]
-
-
-@dataclass(slots=True)
-class Media:
-    kind: Literal["photo", "video", "gif"]
-    url: str
-    """The photo, or the video's preview image."""
-    alt: str = ""
-    duration_s: float | None = None
-    video: str = ""
-    """The mp4 of a gif (FxTwitter only)."""
 
 
 @dataclass(slots=True)
@@ -604,16 +594,6 @@ def count(value: int) -> str:
     if value >= 10_000:
         return f"{value / 10_000:.1f}万"
     return str(value)
-
-
-def media_label(m: Media) -> str:
-    if m.kind == "photo":
-        return f"图片（{m.alt}）" if m.alt else "图片"
-    label = "GIF 动图的封面" if m.kind == "gif" else "视频封面"
-    if m.duration_s:
-        minutes, seconds = divmod(round(m.duration_s), 60)
-        label += f"，时长 {minutes}:{seconds:02d}"
-    return label
 
 
 # --------------------------------------------------------------------------- helpers

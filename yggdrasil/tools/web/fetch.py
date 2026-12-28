@@ -5,6 +5,8 @@ import asyncio
 import re
 import time
 from collections import OrderedDict
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from urllib.parse import unquote
 
@@ -16,18 +18,18 @@ from yggdrasil.core.log import LOGGER
 from yggdrasil.core.telemetry import TRACER
 from yggdrasil.tools.docs import DOCUMENT_EXTS, decode_html, parse_document
 from yggdrasil.tools.errors import ToolError
+from yggdrasil.tools.post import Post
 from yggdrasil.tools.ssrf import GuardedResponse, check_url, guarded_client, impersonated_stream
-from yggdrasil.tools.web.adapters import adapter_for, unhashed
+from yggdrasil.tools.web.adapters import adapter_for, card_reader, unhashed
 from yggdrasil.tools.web.blocks import JS_CHALLENGES, detect_wall, is_challenge, raise_if_blocked, raise_if_wall
 from yggdrasil.tools.web.extract import MIN_TEXT_CHARS, extract_html, json_text
 from yggdrasil.tools.web.model import (
     MAX_HTML_BYTES,
     MB,
-    AdapterFn,
-    AdapterResult,
     Extracted,
     ImageLink,
     PageResult,
+    ReaderFn,
     RemoteFetch,
     Unreadable,
     read_capped,
@@ -149,6 +151,21 @@ async def read_url(
     )
 
 
+async def read_post(url: str, *, timeout: float = 20) -> Post:  # noqa: ASYNC109 - as in read_url
+    """The post behind ``url`` (of a ``CardTarget``), for its card."""
+
+    def pick(target: httpx.URL) -> ReaderFn[Post] | None:
+        reader = card_reader(target)
+        return reader.read if reader is not None else None
+
+    with _network_errors():
+        async with guarded_client(timeout=timeout, headers=_HEADERS) as client:
+            _, post = await _route(client, await check_url(url), pick, timeout)
+    if post is None:
+        raise ToolError("它不是能做成卡片的内容，或者现在读不到")
+    return post
+
+
 async def _read(
     url: str, browser_url: str | None, remote: RemoteFetch | None, timeout_s: float, *, browser: bool
 ) -> Extracted:
@@ -191,20 +208,17 @@ async def _remote(remote: RemoteFetch, url: str) -> Extracted | None:
 
 
 async def _fetch(url: str, browser_url: str | None, timeout_s: float) -> Extracted:
-    try:
+    with _network_errors():
         async with guarded_client(timeout=timeout_s, headers=_HEADERS) as client:
-            for _ in range(3):
-                adapter = adapter_for(httpx.URL(url))
-                if adapter is None:
-                    break
-                result = await _adapt(adapter, client, url, timeout_s)
-                if isinstance(result, str):
-                    url = await check_url(result)
-                    continue
-                if result is not None:
-                    return result
-                break
-        return await _fetch_generic(url, browser_url, timeout_s)
+            url, result = await _route(client, url, adapter_for, timeout_s)
+        return result if result is not None else await _fetch_generic(url, browser_url, timeout_s)
+
+
+@contextmanager
+def _network_errors() -> Iterator[None]:
+    """Network failures as tool errors."""
+    try:
+        yield
     except httpx.TooManyRedirects as exc:
         raise ToolError("重定向次数过多") from exc
     except (httpx.TimeoutException, CurlTimeout, TimeoutError) as exc:
@@ -213,7 +227,23 @@ async def _fetch(url: str, browser_url: str | None, timeout_s: float) -> Extract
         raise Unreadable("网页无法访问") from exc
 
 
-async def _adapt(adapter: AdapterFn, client: httpx.AsyncClient, url: str, timeout_s: float) -> AdapterResult:
+async def _route[T](
+    client: httpx.AsyncClient, url: str, pick: Callable[[httpx.URL], ReaderFn[T] | None], timeout_s: float
+) -> tuple[str, T | None]:
+    """What the site function that ``pick`` finds makes of ``url``, following the URLs such functions rewrite it to
+    (short links); with it the last URL, which the generic path reads when there is nothing."""
+    for _ in range(3):
+        reader = pick(httpx.URL(url))
+        if reader is None:
+            break
+        result = await _adapt(reader, client, url, timeout_s)
+        if not isinstance(result, str):
+            return url, result
+        url = await check_url(result)
+    return url, None
+
+
+async def _adapt[T](adapter: ReaderFn[T], client: httpx.AsyncClient, url: str, timeout_s: float) -> T | str | None:
     """Run a site adapter on ``url``. What it raises on purpose (the thing does not exist) and network failures pass
     through. Anything else is an accident on odd API data: the generic path reads the page instead."""
     try:

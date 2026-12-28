@@ -12,8 +12,9 @@ from curl_cffi.requests.exceptions import RequestException as CurlRequestError
 from yggdrasil.core.log import LOGGER
 from yggdrasil.tools.docs import decode_html
 from yggdrasil.tools.errors import ToolError
+from yggdrasil.tools.post import Block, Count, Icon, Media, Post
 from yggdrasil.tools.ssrf import impersonated_stream
-from yggdrasil.tools.web.adapters.common import cn_count, cn_time, fmt_duration, main_response
+from yggdrasil.tools.web.adapters.common import cn_count, cn_minute, cn_time, fmt_duration, main_response
 from yggdrasil.tools.web.model import MAX_HTML_BYTES, AdapterResult, Extracted, Unreadable, read_capped
 
 HOSTS = ("www.xiaohongshu.com", "xiaohongshu.com", "www.rednote.com", "rednote.com")
@@ -45,7 +46,7 @@ _REFUSAL_HINT = (
 )
 
 
-async def short_link(client: httpx.AsyncClient, url: httpx.URL) -> AdapterResult:
+async def short_link(client: httpx.AsyncClient, url: httpx.URL) -> str | None:
     """The note an xhslink.com link points to, with its query: the ``xsec_token`` in it opens the note's page."""
     if not _SHORT_PATH_RE.match(url.path):
         return None
@@ -55,13 +56,76 @@ async def short_link(client: httpx.AsyncClient, url: httpx.URL) -> AdapterResult
     return str(resp.url.join(location))
 
 
+def short_link_key(url: httpx.URL) -> str | None:
+    return f"{url.host}{url.path}" if _SHORT_PATH_RE.match(url.path) else None
+
+
 async def note(client: httpx.AsyncClient, url: httpx.URL) -> AdapterResult:
-    """A note from the state its page embeds. The page shows it to logged-out visitors only with the share link's
-    ``xsec_token``; without one it redirects to a 404 page, as it does for notes that are gone or restricted."""
     match = _NOTE_PATH_RE.match(url.path)
     if match is None:
         return None
     note_id = match.group(1)
+    found = await _note(url, note_id)
+    if found is None:
+        return None
+    title = _text(found.get("title")).strip() or _first_line(clean_desc(found.get("desc"))) or f"笔记 {note_id}"
+    return Extracted(
+        f"https://www.xiaohongshu.com/explore/{note_id}",
+        f"{title} - 小红书",
+        format_xiaohongshu(found),
+        "xiaohongshu",
+        images=_images(found)[:_MAX_IMAGES],
+    )
+
+
+def card_key(url: httpx.URL) -> str | None:
+    match = _NOTE_PATH_RE.match(url.path)
+    return f"xiaohongshu:{match.group(1)}" if match is not None else None
+
+
+async def card(client: httpx.AsyncClient, url: httpx.URL) -> Post | None:
+    match = _NOTE_PATH_RE.match(url.path)
+    found = await _note(url, match.group(1)) if match is not None else None
+    if match is None or found is None:
+        return None
+    # The link keeps its share token: without it nobody can open the note, nor can a later read of the card's link.
+    token = {k: v for k in ("xsec_token", "xsec_source") if (v := url.params.get(k))}
+    link = httpx.URL(f"https://www.xiaohongshu.com/explore/{match.group(1)}").copy_merge_params(token)
+    return _card_post(found, str(link).removesuffix("?"))
+
+
+def _card_post(found: dict, link: str) -> Post:
+    user, interact = _dict(found.get("user")), _dict(found.get("interactInfo"))
+    place = _text(found.get("ipLocation")).strip()
+    when = _when(found.get("time"))
+    pictures = _images(found)
+    if found.get("type") == "video":
+        seconds = _seconds(_dict(_dict(found.get("video")).get("capa")).get("duration"))
+        media = [Media("video", pictures[0] if pictures else "", duration_s=seconds or None)]
+    else:
+        media = [Media("photo", picture) for picture in pictures]
+    counts: tuple[tuple[Icon, str, str], ...] = (
+        ("likes", "赞", "likedCount"),
+        ("favorites", "收藏", "collectedCount"),
+        ("replies", "评论", "commentCount"),
+        ("shares", "分享", "shareCount"),
+    )
+    return Post(
+        site="xiaohongshu",
+        url=link,
+        author=_text(user.get("nickname")).strip() or "小红书用户",
+        avatar=_text(user.get("avatar")),
+        when=cn_minute(when) if when else "",
+        facts=[f"IP 属地 {place}"] if place else [],
+        blocks=[Block("title", _text(found.get("title"))), Block("text", clean_desc(found.get("desc")))],
+        media=media,
+        counts=[Count(icon, label, shown) for icon, label, key in counts if (shown := _count(interact.get(key)))],
+    )
+
+
+async def _note(url: httpx.URL, note_id: str) -> dict | None:
+    """A note from the state its page embeds. The page shows it to logged-out visitors only with the share link's
+    ``xsec_token``; without one it redirects to a 404 page, as it does for notes that are gone or restricted."""
     page = await _page(url)
     if page is None:
         return None
@@ -75,15 +139,8 @@ async def note(client: httpx.AsyncClient, url: httpx.URL) -> AdapterResult:
     if found is None:
         if refusal := refusal_in_state(state):
             raise Unreadable(f"小红书说「{refusal}」：{_REFUSAL_HINT}")
-        return None  # the login page, a captcha, or a page without the state: nothing definite
-    title = _text(found.get("title")).strip() or _first_line(clean_desc(found.get("desc"))) or f"笔记 {note_id}"
-    return Extracted(
-        f"https://www.xiaohongshu.com/explore/{note_id}",
-        f"{title} - 小红书",
-        format_xiaohongshu(found),
-        "xiaohongshu",
-        images=_images(found)[:_MAX_IMAGES],
-    )
+        # Without a refusal it is the login page, a captcha, or a page without the state: nothing definite.
+    return found
 
 
 async def _page(url: httpx.URL) -> tuple[httpx.URL, str | None] | None:

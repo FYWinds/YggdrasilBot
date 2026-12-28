@@ -17,19 +17,19 @@ from tests.support.run import Script, quiet_ports
 from yggdrasil.config import APP_CONFIG
 from yggdrasil.delivery import send
 from yggdrasil.ingest.normalize import card_text, normalize
+from yggdrasil.linkcard import card, content
+from yggdrasil.linkcard import run as linkcard
 from yggdrasil.media import gif
 from yggdrasil.qq import segments as seg
 from yggdrasil.qq.model import Login, Message, Sender
 from yggdrasil.runtime import Snapshot
 from yggdrasil.settings import Settings
-from yggdrasil.tools import x
+from yggdrasil.tools.post import Block, Media, Post
 from yggdrasil.triggers.index import Resolved
-from yggdrasil.xcard import card, content
-from yggdrasil.xcard import run as xcard
 
 GROUP, SELF, ALICE = fresh_group(), 10001, 20001
-PID = "2114311011561812476"
-XGG = Resolved("xcard", 1, "", (), "quoted_or_self", 0, False)
+LINK = "https://x.com/tristan/status/2114311011561812476"
+XGG = Resolved("linkcard", 1, "", (), "quoted_or_self", 0, False)
 
 
 def _picture() -> bytes:
@@ -38,24 +38,21 @@ def _picture() -> bytes:
     return out.getvalue()
 
 
-def _post() -> x.Post:
-    moving = x.Media("gif", "https://pbs.twimg.com/t.jpg", video="https://video.twimg.com/t.mp4")
-    return x.Post(
-        id=PID,
-        author="Tristan",
-        handle="tristan",
-        text="secret main text",
-        media=[moving, moving],
-        quote=x.Post(id="2114311011561812000", author="Bob", handle="bob", text="quoted text"),
-        thread=[
-            x.Post(id="2114311011561811000", author="Carol", handle="carol", text="what came before"),
-            x.Post(id="2114311011561813000", author="Tristan", handle="tristan", text="what came after"),
-        ],
-    )
+def _said(author: str, text: str) -> Post:
+    avatar = f"https://pbs.twimg.com/{author}.jpg"
+    return Post("x", LINK, author, handle=author.lower(), avatar=avatar, blocks=[Block("text", text)])
+
+
+def _post() -> Post:
+    moving = Media("gif", "https://pbs.twimg.com/t.jpg", video="https://video.twimg.com/t.mp4")
+    post = _said("Tristan", "secret main text")
+    post.media, post.quote, post.above = [moving, moving], _said("Bob", "quoted text"), [_said("Carol", "came before")]
+    return post
 
 
 class Sent:
     def __init__(self) -> None:
+        self.post = _post()
         self.html = ""
         self.recorded: list[list[dict[str, Any]]] = []
         self.finished: list[tuple[str, str | None]] = []
@@ -66,8 +63,8 @@ def sent(monkeypatch: pytest.MonkeyPatch, snapshot: Callable[..., Snapshot]) -> 
     snapshot()
     out = Sent()
 
-    async def read_post(_pid: str, _api: Any) -> x.Post:
-        return _post()
+    async def read_post(_url: str) -> Post:
+        return out.post
 
     async def download(url: str, _limit: int, **_: Any) -> bytes:
         return b"mp4" if url.endswith(".mp4") else _picture()
@@ -80,10 +77,10 @@ def sent(monkeypatch: pytest.MonkeyPatch, snapshot: Callable[..., Snapshot]) -> 
         return None
 
     monkeypatch.setattr(APP_CONFIG, "render_url", "http://render")
-    monkeypatch.setattr(x, "read_post", read_post)
+    monkeypatch.setattr(linkcard, "read_post", read_post)
     monkeypatch.setattr(card, "download", download)
-    monkeypatch.setattr(xcard, "download", download)
-    monkeypatch.setattr(xcard, "render", render)
+    monkeypatch.setattr(linkcard, "download", download)
+    monkeypatch.setattr(linkcard, "render", render)
     monkeypatch.setattr(gif, "from_video", lambda _data, _max_bytes: b"GIF89a")
     monkeypatch.setattr(send, "keep_pictures", keep_pictures)
     monkeypatch.setattr(send, "record_self", lambda *args: out.recorded.append(args[-1]))
@@ -95,9 +92,9 @@ async def _run(model: Any, sent: Sent) -> tuple[str, FakeQQ]:
         sent.finished.append((status, error))
 
     qq = FakeQQ({"login": Login(SELF, "Yggdrasil")}, self_id=SELF)
-    m = incoming(f"xgg https://x.com/tristan/status/{PID}", group_id=GROUP, user_id=ALICE, self_id=SELF, message_id=7)
+    m = incoming(f"xgg {LINK}", group_id=GROUP, user_id=ALICE, self_id=SELF, message_id=7)
     ports = quiet_ports(model, finish_row=finish_row)
-    return await xcard.CardRun(qq, m, XGG, Settings(), PID, ports=ports).run(), qq
+    return await linkcard.CardRun(qq, m, XGG, Settings(), LINK, ports=ports).run(), qq
 
 
 def _translated(translations: dict[int, str], refused: dict[int, str] | None = None) -> ToolCallPart:
@@ -114,9 +111,8 @@ async def test_the_card_shows_both_languages_and_a_quote_of_it_reads_them(sent: 
     status, qq = await _run(model, sent)
 
     assert status == "ok"
-    for shown in ("what came before", "上文译文", "secret main text", "主帖译文", "quoted text", "引用译文"):
+    for shown in ("came before", "上文译文", "secret main text", "主帖译文", "quoted text", "引用译文"):
         assert shown in sent.html
-    assert "what came after" not in sent.html
     assert f"由 {Settings().persona.name} 渲染" in sent.html
     # The card, then its GIFs in one message.
     assert [sum(s["type"] == "image" for s in c["segments"]) for c in qq.called("send")] == [1, 2]
@@ -137,6 +133,7 @@ async def test_a_refused_post_shows_why_and_nothing_of_itself(sent: Sent) -> Non
     for hidden in ("secret main text", "quoted text"):
         assert hidden not in sent.html
         assert hidden not in kept  # or a chat request that quotes the card hands it to the model after all
+    assert sent.html.count('<img class="avatar"') == 1  # the post above; no model has seen the others
     assert len(qq.called("send")) == 1  # its GIF stays out too
 
 
@@ -159,19 +156,14 @@ async def test_a_card_the_classifier_blocked_goes_out_without_the_posts(sent: Se
 
     assert status == "ok"
     assert "安全分类器拦截" in sent.html
-    assert not any(words in sent.html for words in ("what came before", "secret main text", "quoted text"))
+    assert not any(words in sent.html for words in ("came before", "secret main text", "quoted text"))
     assert len(qq.called("send")) == 1
 
 
-async def test_every_picture_on_the_card_was_shown_to_the_model(sent: Sent, monkeypatch: pytest.MonkeyPatch) -> None:
-    async def read_post(_pid: str, _api: Any) -> x.Post:
-        post = _post()
-        assert post.quote is not None
-        for p in (post, post.quote, *post.thread):
-            p.media = [x.Media("photo", f"https://pbs.twimg.com/{p.id}-{i}.jpg") for i in range(4)]
-        return post
-
-    monkeypatch.setattr(x, "read_post", read_post)
+async def test_every_picture_on_the_card_was_shown_to_the_model(sent: Sent) -> None:
+    assert sent.post.quote is not None
+    for p in (sent.post, sent.post.quote, *sent.post.above):
+        p.media = [Media("photo", f"https://pbs.twimg.com/{p.author}-{i}.jpg") for i in range(4)]
     model = Script(_translated({1: "一", 2: "二", 3: "三"}))
     await _run(model, sent)
 
@@ -181,19 +173,44 @@ async def test_every_picture_on_the_card_was_shown_to_the_model(sent: Sent, monk
     assert sent.html.count(">+3<") == 2  # the post above and the quoted one say what they leave out
 
 
-def test_find_post_reads_the_command_then_the_quoted_message() -> None:
-    link = f"https://x.com/tristan/status/{PID}?s=46"
-    quoted = Message(5, GROUP, Sender(20009, "老王"), 1760000000, [seg.text(f"看这个 {link}")])
-    assert xcard.find_post(incoming(f"xgg {link}", group_id=GROUP, user_id=ALICE), link) == PID
-    assert xcard.find_post(incoming("xgg", group_id=GROUP, user_id=ALICE, reply=quoted), "") == PID
-    assert xcard.find_post(incoming("xgg 123456", group_id=GROUP, user_id=ALICE), "123456") is None
+async def test_a_chinese_post_of_a_chinese_site_needs_no_model(sent: Sent) -> None:
+    def never(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+        raise AssertionError("a model was asked")
+
+    sent.post = Post(
+        "weibo", "https://weibo.com/1/Abc", "某人", blocks=[Block("text", "GPT-5.6 发布了 http://t.cn/A6")]
+    )
+    status, _ = await _run(never, sent)
+    assert status == "ok"
+    assert "发布了" in sent.html
+
+    sent.post.blocks = [Block("text", "新しい図書館に行ってきました。とても広かったです。")]
+    await _run(Script(_translated({1: "去了新图书馆，很大。"})), sent)
+    assert "去了新图书馆，很大。" in sent.html
+
+
+def test_find_link_reads_the_command_then_the_quoted_message() -> None:
+    quoted = Message(5, GROUP, Sender(20009, "老王"), 1760000000, [seg.text(f"看这个 {LINK}?s=46")])
+    key = "x:2114311011561812476"
+    for words, reply in ((f"{LINK}?s=46", None), (LINK.removeprefix("https://"), None), ("", quoted)):
+        found = linkcard.find_link(incoming(f"xgg {words}", group_id=GROUP, user_id=ALICE, reply=reply), words)
+        assert found is not None
+        assert found.key == key
+    for words in ("123456", "和/或", "https://example.com/post/1", "https://x.com/tristan"):
+        assert linkcard.find_link(incoming(f"xgg {words}", group_id=GROUP, user_id=ALICE), words) is None
+
+
+def test_markdown_loses_its_marks_but_not_escaped_ones() -> None:
+    text = r"**bold** and \*mypy\* at [https://a.example/x](https://a.example/x)"
+    laid = content.lay_out(Post("reddit", LINK, "u/a", blocks=[Block("markdown", text)]))
+    assert laid.main.parts[0].text == "bold and *mypy* at https://a.example/x"
 
 
 def test_a_long_conversation_keeps_the_nearest_posts() -> None:
     post = _post()
-    post.thread = [x.Post(id=str(n), author="a", handle="a", text=str(n)) for n in range(1, 6)]
+    post.above = [_said("a", str(n)) for n in range(1, 6)]
     laid = content.lay_out(post)
-    assert [e.post.id for e in laid.above] == ["3", "4", "5"]
+    assert [e.parts[0].text for e in laid.above] == ["3", "4", "5"]
     assert (laid.skipped_above, laid.more_below) == (2, 0)
 
 

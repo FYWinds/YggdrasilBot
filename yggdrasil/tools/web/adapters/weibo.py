@@ -9,8 +9,11 @@ from html import unescape
 import httpx
 
 from yggdrasil.tools.errors import ToolError
+from yggdrasil.tools.post import Block, Count, Icon, Media, Post
 from yggdrasil.tools.web.adapters.common import (
+    CN_TZ,
     cn_count,
+    cn_minute,
     cn_time,
     fmt_duration,
     main_response,
@@ -26,8 +29,8 @@ _WEIBO = "https://weibo.com"
 _VISITOR = "https://passport.weibo.com/visitor/genvisitor2"
 _VISITOR_FORM = {"cb": "visitor_gray_callback", "tid": "", "from": "weibo"}
 _HEADERS = {"Referer": "https://weibo.com/"}
-# /<uid>/<post>, /detail/<mid>, /status/<bid or mid>; the post segment is checked by _post_id.
-_PATH_RE = re.compile(r"^/(?:\d{1,20}|detail|status)/([0-9A-Za-z]{1,20})/?$")
+# /<uid>/<post>, /detail/<mid> (also /2/detail/<mid>), /status/<bid or mid>; _post_id checks the post segment.
+_PATH_RE = re.compile(r"^/(?:\d{1,20}|(?:\d/)?detail|status)/([0-9A-Za-z]{1,20})/?$")
 _MID_RE = re.compile(r"\d{1,20}")
 _BID_RE = re.compile(r"[0-9A-Za-z]{8,9}")
 _TCN_RE = re.compile(r"https?://t\.cn/[0-9A-Za-z]{1,16}")
@@ -45,6 +48,83 @@ _MAX_URL_CHARS = 500
 
 async def post(client: httpx.AsyncClient, url: httpx.URL) -> AdapterResult:
     """A post, its long text, the post it reposts and its hottest comments; ``None`` when the visitor route fails."""
+    status = await _status(client, url)
+    if status is None:
+        return None
+    uid, mid = _uid(status), _mid(status)
+    long_text, original_long_text, comments = await asyncio.gather(
+        _long_text(client, status),
+        _long_text(client, _dict(status.get("retweeted_status"))),
+        _comments(client, mid, uid, _count(status.get("comments_count"))),
+    )
+    author = _text(_dict(status.get("user")).get("screen_name")) or "微博用户"
+    text = format_weibo(status, long_text, original_long_text, comments)
+    images = [*_pictures(status), *_pictures(_dict(status.get("retweeted_status")))][:_MAX_IMAGES]
+    return Extracted(_link(status), f"{author} 的微博", text, "weibo", images=images)
+
+
+def card_key(url: httpx.URL) -> str | None:
+    post_id = _post_id(url.path)
+    return f"weibo:{post_id}" if post_id is not None else None
+
+
+async def card(client: httpx.AsyncClient, url: httpx.URL) -> Post | None:
+    status = await _status(client, url)
+    if status is None:
+        return None
+    original = _dict(status.get("retweeted_status"))
+    long_text, original_long_text = await asyncio.gather(_long_text(client, status), _long_text(client, original))
+    post = _card_post(status, long_text)
+    if original.get("user"):
+        post.quote = _card_post(original, original_long_text)
+    elif original:
+        post.quote_gone = _body(original, None) or "原微博看不到了"
+    return post
+
+
+def _card_post(status: dict, long_text: dict | None) -> Post:
+    user = _dict(status.get("user"))
+    region = _text(status.get("region_name")).strip()
+    moment = _moment(status.get("created_at"))
+    strategy = _dict(status.get("number_display_strategy"))
+    counts: tuple[tuple[Icon, str, str], ...] = (
+        ("reposts", "转发", "reposts_count"),
+        ("replies", "评论", "comments_count"),
+        ("likes", "赞", "attitudes_count"),
+    )
+    videos = [Media("video", _https(v.get("page_pic")), duration_s=_seconds(v)) for v in _videos(status)]
+    return Post(
+        site="weibo",
+        url=_link(status),
+        author=_text(user.get("screen_name")) or "微博用户",
+        avatar=_https(user.get("avatar_large")),
+        when=cn_minute(moment) if moment else "",
+        facts=[region] if region else [],
+        blocks=[Block("text", _body(status, long_text))],
+        media=[*(Media("photo", link) for link in _pictures(status)), *videos],
+        counts=[
+            Count(icon, label, _shown_count(n, strategy))
+            for icon, label, key in counts
+            if (n := _count(status.get(key))) is not None
+        ],
+    )
+
+
+def _link(status: dict) -> str:
+    return f"{_WEIBO}/{_uid(status)}/{_text(status.get('mblogid'))}"
+
+
+def _uid(status: dict) -> str:
+    user = _dict(status.get("user"))
+    return _id(user.get("idstr")) or _id(user.get("id"))
+
+
+def _mid(status: dict) -> str:
+    return _id(status.get("idstr")) or _id(status.get("mid"))
+
+
+async def _status(client: httpx.AsyncClient, url: httpx.URL) -> dict | None:
+    """The status answer of the post at ``url``, with its ids and text; ``None`` when the visitor route fails."""
     post_id = _post_id(url.path)
     if post_id is None:
         return None
@@ -61,23 +141,12 @@ async def post(client: httpx.AsyncClient, url: httpx.URL) -> AdapterResult:
     message = _text(status.get("message"))
     if status.get("ok") == 0 and (status.get("error_code") == _GONE_CODE or "不存在" in message or "删除" in message):
         raise ToolError("这条微博不存在或已被删除")
-    user = _dict(status.get("user"))
-    uid = _id(user.get("idstr")) or _id(user.get("id"))
-    mid = _id(status.get("idstr")) or _id(status.get("mid"))
     bid = _text(status.get("mblogid"))
-    if status.get("ok") != 1 or not uid or not mid or not _BID_RE.fullmatch(bid):
+    if status.get("ok") != 1 or not _uid(status) or not _mid(status) or not _BID_RE.fullmatch(bid):
         return None
     if not isinstance(status.get("text_raw"), str) and not isinstance(status.get("text"), str):
         return None
-    long_text, original_long_text, comments = await asyncio.gather(
-        _long_text(client, status),
-        _long_text(client, _dict(status.get("retweeted_status"))),
-        _comments(client, mid, uid, _count(status.get("comments_count"))),
-    )
-    author = _text(user.get("screen_name")) or "微博用户"
-    text = format_weibo(status, long_text, original_long_text, comments)
-    images = [*_pictures(status), *_pictures(_dict(status.get("retweeted_status")))][:_MAX_IMAGES]
-    return Extracted(f"{_WEIBO}/{uid}/{bid}", f"{author} 的微博", text, "weibo", images=images)
+    return status
 
 
 def _post_id(path: str) -> str | None:
@@ -203,10 +272,15 @@ def _pictures(status: dict) -> list[str]:
     ]
     urls = []
     for info in found:
-        url = _dict(_dict(info).get("large")).get("url")
-        if isinstance(url, str) and url.startswith(("https://", "http://")) and len(url) <= _MAX_URL_CHARS:
-            urls.append("https://" + url.partition("://")[2])
+        if url := _https(_dict(_dict(info).get("large")).get("url")):
+            urls.append(url)
     return list(dict.fromkeys(urls))
+
+
+def _https(url: object) -> str:
+    if isinstance(url, str) and url.startswith(("https://", "http://")) and len(url) <= _MAX_URL_CHARS:
+        return "https://" + url.partition("://")[2]
+    return ""
 
 
 def _media(status: dict, attached_before: int) -> list[str]:
@@ -255,12 +329,17 @@ def _videos(status: dict) -> list[dict]:
 def _video(card: dict) -> str:
     media = card["media_info"]
     parts = [_text(media.get("name")) or _text(card.get("page_title")) or _text(card.get("content1")) or "（无标题）"]
-    duration = media.get("duration")
-    if isinstance(duration, int | float) and not isinstance(duration, bool) and 0 < duration < _MAX_COUNT:
-        parts.append(f"时长 {fmt_duration(int(duration))}")
+    if seconds := _seconds(card):
+        parts.append(f"时长 {fmt_duration(int(seconds))}")
     if views := _text(media.get("online_users")):
         parts.append(views)  # "8万次观看"
     return " · ".join(parts)
+
+
+def _seconds(card: dict) -> float | None:
+    duration = card["media_info"].get("duration")
+    valid = isinstance(duration, int | float) and not isinstance(duration, bool) and 0 < duration < _MAX_COUNT
+    return duration if valid else None
 
 
 def _comment_lines(comments: list | None, count: int | None) -> list[str]:
@@ -299,11 +378,16 @@ def _json(resp: httpx.Response | None) -> object:
 
 
 def _time(stamp: object) -> str | None:
-    """``created_at`` (``Tue Oct 13 11:03:45 +0800 2026``) in China time."""
+    moment = _moment(stamp)
+    return cn_time(moment) if moment else None
+
+
+def _moment(stamp: object) -> datetime | None:
+    """``created_at`` (``Tue Oct 13 11:03:45 +0800 2026``)."""
     if not isinstance(stamp, str) or len(stamp) > 64:
         return None
     try:
-        return cn_time(datetime.strptime(stamp, "%a %b %d %H:%M:%S %z %Y"))
+        return datetime.strptime(stamp, "%a %b %d %H:%M:%S %z %Y").astimezone(CN_TZ)
     except (ValueError, OverflowError):
         return None
 

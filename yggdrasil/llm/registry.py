@@ -37,7 +37,7 @@ from yggdrasil.runtime import ProviderInfo, Route, Snapshot, snapshot
 TASKS = (
     "chat",
     "tldr",
-    # Translates X posts for the cards of the xcard command.
+    # Translates the posts of link cards (``xgg <link>``).
     "translate",
     "quick_ack",
     "ops",

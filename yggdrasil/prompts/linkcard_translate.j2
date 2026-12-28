@@ -1,5 +1,5 @@
-{# vars: tag (the tag around each post, with this run's random suffix) #}
-你把 X（推特）的帖子翻译成简体中文。译文和原文会一起渲染成一张卡片，发到 QQ 群里。
+{# vars: tag (the tag around each post, with this run's random suffix), site (what the posts are: X 帖子, 微博, ...) #}
+你把 {{ site }} 的内容翻译成简体中文。译文和原文会一起渲染成一张卡片，发到 QQ 群里。
 
 每条帖子在一个 <{{ tag }}> 里，帖子有编号，里面每段文字也有编号（[1]、[2]……，编号在所有帖子里连续）。每段给一条译文：
 - 译得像中文网友自己发的帖子：保留原来的语气、梗和换行，不加解释。

@@ -1,5 +1,6 @@
 """The model's part: every text of the card in Chinese, or why a post is not for the group."""
 
+import re
 import secrets
 from collections.abc import Mapping
 
@@ -9,11 +10,28 @@ from pydantic_ai.messages import UserContent
 
 from yggdrasil.agent.deps import Deps
 from yggdrasil.execution.runner import RunExecutor, RunSpec
+from yggdrasil.linkcard.content import SITE_NAMES, Content, Entry
 from yggdrasil.llm.errors import refusal
 from yggdrasil.llm.registry import ResolvedModel
 from yggdrasil.prompts import render
-from yggdrasil.tools import x
-from yggdrasil.xcard.content import Content, Entry
+from yggdrasil.tools.post import Site
+
+# These sites moderate what is posted themselves, so a Chinese post of theirs goes out without a model (the owner's
+# choice); one in another language still needs the translation.
+_MODERATED: frozenset[Site] = frozenset({"weibo", "xiaohongshu", "bilibili"})
+_LINK = re.compile(r"https?://\S+|[@#][\w-]+")
+_HAN = re.compile(r"[\u3400-\u9fff]")
+_OTHER_SCRIPT = re.compile(r"[\u3040-\u30ff\uac00-\ud7af]")  # kana, Hangul
+_WORD = re.compile(r"[^\W\d_\u3040-\u9fff\uac00-\ud7af]+")
+
+
+def needs_model(content: Content) -> bool:
+    if content.main.post.site not in _MODERATED:
+        return True
+    text = _LINK.sub(" ", " ".join(part.text for entry in content.entries() for part in entry.parts))
+    han, other, words = (len(p.findall(text)) for p in (_HAN, _OTHER_SCRIPT, _WORD))
+    # Chinese posts carry foreign names, and a "の" for fun.
+    return words > han or other * 4 > han
 
 
 class Translation(BaseModel):
@@ -41,7 +59,7 @@ def _prompt(content: Content, pictures: Mapping[int, list[bytes]], nonce: str) -
             n += 1
             lines.append(f"[{n}] {part.text}")
         body = "\n".join(lines).replace(nonce, "") or "（没有文字）"
-        author = x.who(entry.post).replace(nonce, "")
+        author = entry.post.who.replace(nonce, "")
         blocks.append(f"<帖子-{nonce}>\n帖子 {number}，作者 {author}\n{body}\n</帖子-{nonce}>")
     prompt: list[UserContent] = ["\n\n".join(blocks)]
     for number, shown in pictures.items():
@@ -96,9 +114,9 @@ async def translate(
         model.model,
         output_type=CardTranslation,
         deps_type=Deps,
-        instructions=render("xcard_translate", tag=f"帖子-{nonce}"),
+        instructions=render("linkcard_translate", tag=f"帖子-{nonce}", site=SITE_NAMES[content.main.post.site]),
         capabilities=[executor.recorder],
-        name="xcard",
+        name="linkcard",
         retries=2,
     )
 

@@ -55,7 +55,7 @@ def strip_markdown(text: str) -> str:
     text = _MD_HEADING.sub("", text)
     text = _MD_BOLD.sub(r"\1", text)
     text = _MD_ITALIC.sub(r"\1", text)
-    text = _MD_LINK.sub(r"\1 (\2)", text)
+    text = _MD_LINK.sub(lambda m: m[1] if m[1] == m[2] else f"{m[1]} ({m[2]})", text)
     text = _MD_BULLET.sub(r"\1- ", text)
     return _CODE_SLOT.sub(lambda m: code[int(m.group(1))], text).strip()
 

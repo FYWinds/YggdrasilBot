@@ -7,10 +7,12 @@ import itertools
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Literal
 
 import httpx
 
-from yggdrasil.tools.web.adapters.common import cn_time, optional_get, optional_json
+from yggdrasil.tools.post import Block, Count, Icon, Media, Post
+from yggdrasil.tools.web.adapters.common import CN_TZ, cn_count, cn_minute, cn_time, optional_get, optional_json
 from yggdrasil.tools.web.model import API_USER_AGENT, AdapterResult, Extracted
 
 HOSTS = (
@@ -66,6 +68,9 @@ class _Embed:
     subreddit: str
     text: str
     images: list[str]
+    author: str = ""
+    score: int | None = None
+    comments: int | None = None
 
 
 @dataclass(slots=True)
@@ -104,7 +109,7 @@ async def post(client: httpx.AsyncClient, url: httpx.URL) -> AdapterResult:
             _archive(client, "comments/tree", {"link_id": post_id, "parent_id": comment_id, "limit": _MAX_THREAD})
         )
     posts, tree, *thread = await asyncio.gather(*requests)
-    found = next((p for p in posts or [] if isinstance(p, dict) and p.get("id") == post_id), None)
+    found = _pick_post(posts, post_id)
     if found is None:
         return await _summary(client, post_id, comment_id, shared, archive_answered=posts is not None)
     sub = _text(found.get("subreddit"))
@@ -116,6 +121,103 @@ async def post(client: httpx.AsyncClient, url: httpx.URL) -> AdapterResult:
         via="reddit",
         images=_images(found),
     )
+
+
+def _pick_post(posts: list | None, post_id: str) -> dict | None:
+    return next((p for p in posts or [] if isinstance(p, dict) and p.get("id") == post_id), None)
+
+
+def card_key(url: httpx.URL) -> str | None:
+    target = _target(url)
+    if target is None:
+        return None
+    return f"reddit:{target.post_id or target.share_path}"
+
+
+async def card(client: httpx.AsyncClient, url: httpx.URL) -> Post | None:
+    """The post (also for a link to one of its comments), from the archive or vxReddit's summary."""
+    target = _target(url)
+    if target is not None and target.share_path:
+        target = _embed_target(await _embed(client, target.share_path))
+    if target is None:
+        return None
+    post_id = target.post_id
+    found = _pick_post(await _archive(client, "posts/ids", {"ids": post_id}), post_id)
+    if found is not None:
+        return _card_post(found)
+    summary = await _embed(client, f"/comments/{post_id}")
+    return _card_summary(summary, post_id) if summary is not None else None
+
+
+def _card_post(post: dict) -> Post:
+    origin = _origin(post)
+    kind, link = _linked(post)
+    removal = post.get("removed_by_category")
+    author = _text(post.get("author"))
+    sub = _text(post.get("subreddit"))
+    moment = _moment(post.get("created_utc"))
+    if gallery := _gallery(post):
+        media = [Media("photo", picture, alt=caption) for picture, caption in gallery]
+    elif kind == "image":
+        media = [Media("photo", link)]
+    elif kind == "video":
+        media = [Media("video", _cover(post), duration_s=_video_seconds(post))]
+    else:
+        media = []
+    blocks = [Block("title", _text(post.get("title"))), Block("markdown", html.unescape(_post_body(post)))]
+    if kind == "page" and origin is post:
+        blocks.append(Block("text", link))
+    return Post(
+        site="reddit",
+        url=_post_url(sub, _text(post.get("id"))),
+        author=f"u/{author}" if author and author != "[deleted]" else "[已删除]",
+        when=cn_minute(moment) if moment else "",
+        facts=[
+            fact
+            for fact in (
+                f"r/{sub}" if sub else "",
+                "NSFW" if post.get("over_18") is True else "",
+                ("作者已删除" if removal == "deleted" else "已被移除") if removal else "",
+            )
+            if fact
+        ],
+        blocks=blocks,
+        media=media if origin is post else [],
+        counts=_counts(_int(post.get("score")), _int(post.get("num_comments"))),
+        quote=_card_post(origin) if origin is not post else None,
+    )
+
+
+def _card_summary(summary: _Embed, post_id: str) -> Post:
+    return Post(
+        site="reddit",
+        url=_post_url(summary.subreddit, post_id),
+        author=f"u/{summary.author}" if summary.author else "Reddit",
+        facts=[f"r/{summary.subreddit}"] if summary.subreddit else [],
+        blocks=[Block("title", summary.title), Block("markdown", _markdown(summary.text))],
+        media=[Media("photo", link) for link in summary.images],
+        counts=_counts(summary.score, summary.comments),
+    )
+
+
+def _counts(score: int | None, comments: int | None) -> list[Count]:
+    counts: tuple[tuple[Icon, str, int | None], ...] = (("upvotes", "得分", score), ("replies", "评论", comments))
+    return [Count(icon, label, cn_count(n)) for icon, label, n in counts if n is not None]
+
+
+def _cover(post: dict) -> str:
+    """A video post's preview picture."""
+    preview = post.get("preview")
+    images = preview.get("images") if isinstance(preview, dict) else None
+    source = images[0].get("source") if isinstance(images, list) and images and isinstance(images[0], dict) else None
+    link = html.unescape(_text(source.get("url"))) if isinstance(source, dict) else ""
+    return link if link.startswith("https://") else ""
+
+
+def _video_seconds(post: dict) -> int | None:
+    media = post.get("media")
+    video = media.get("reddit_video") if isinstance(media, dict) else None
+    return _int(video.get("duration")) if isinstance(video, dict) else None
 
 
 def _target(url: httpx.URL) -> _Target | None:
@@ -180,7 +282,7 @@ def _parse_embed(page: str) -> _Embed | None:
     site_name = (tags.get("og:site_name") or [""])[0]
     if not site_name:
         return None
-    facts, subreddit = site_name, ""
+    facts, subreddit, author, score, comments = site_name, "", "", None, None
     if match := _SITE_NAME_RE.match(site_name):
         author, subreddit, score, comments = match.groups()
         facts = f"r/{subreddit} · u/{author} · {score} 分" + (f" · {comments} 条评论" if comments else "")
@@ -191,6 +293,9 @@ def _parse_embed(page: str) -> _Embed | None:
         subreddit=subreddit,
         text=(tags.get("og:description") or [""])[0],
         images=[link for link in tags.get("og:image", []) if _host(link) == "i.redd.it"],
+        author=author,
+        score=int(score) if score else None,
+        comments=int(comments) if comments else None,
     )
 
 
@@ -301,16 +406,26 @@ def _media_lines(post: dict) -> list[str]:
             f"图集（{len(gallery)} 张{more}）：",
             *(f"{link}（{caption}）" if caption else link for link, caption in shown),
         ]
+    kind, link = _linked(post)
+    if kind == "image":
+        return [f"图片：{link}"]
+    if kind == "video":
+        return [f"视频：{link}（只能看到标题和文字，无法得知视频里的内容）"]
+    return [f"链接：{link}"] if kind == "page" else []
+
+
+def _linked(post: dict) -> tuple[Literal["image", "video", "page", ""], str]:
+    """What a post without a gallery links to, and the link; ``""`` for a text post."""
     link = _text(post.get("url"))
     link = _REDDIT + link if link.startswith("/") else link
     if post.get("is_self") is True or not link.startswith(("https://", "http://")):
-        return []
+        return "", ""
     host = _host(link)
     if host == "i.redd.it" or post.get("post_hint") == "image":
-        return [f"图片：{link}"]
+        return "image", link
     if host == "v.redd.it" or post.get("is_video") is True:
-        return [f"视频：{link}（只能看到标题和文字，无法得知视频里的内容）"]
-    return [f"链接：{link}"]
+        return "video", link
+    return "page", link
 
 
 def _gallery(post: dict) -> list[tuple[str, str]]:
@@ -502,12 +617,17 @@ def _host(link: str) -> str:
 
 
 def _when(stamp: object) -> str:
+    moment = _moment(stamp)
+    return cn_time(moment) if moment else ""
+
+
+def _moment(stamp: object) -> datetime | None:
     if isinstance(stamp, bool) or not isinstance(stamp, int | float):
-        return ""
+        return None
     try:
-        return cn_time(datetime.fromtimestamp(stamp, UTC))
+        return datetime.fromtimestamp(stamp, UTC).astimezone(CN_TZ)
     except (OverflowError, OSError, ValueError):
-        return ""
+        return None
 
 
 def _int(value: object) -> int | None:

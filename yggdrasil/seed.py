@@ -15,13 +15,13 @@ DEFAULT_TRIGGERS: list[dict] = [
         "priority": 10,
         "note": "回复一条消息并发送 tldr",
     },
-    # "xgg <X link>", or "xgg" as a reply to a message with one
+    # "xgg <link>", or "xgg" as a reply to a message with one
     {
-        "handler": "xcard",
+        "handler": "linkcard",
         "match_type": "regex",
         "patterns": [r"^xgg(?![A-Za-z0-9_])"],
         "priority": 10,
-        "note": "xgg <X 帖子链接>：翻译成中文卡片",
+        "note": "xgg <链接>：X、微博、小红书、B 站视频、Reddit、YouTube 做成中文卡片",
     },
     # privacy (require @ / name so normal chatter doesn't trigger them)
     {
