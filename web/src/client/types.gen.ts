@@ -2923,6 +2923,8 @@ export type StatusCount = {
     count: number;
 };
 
+export type StatusGroup = 'running' | 'answered' | 'silent' | 'blocked' | 'failed' | 'cancelled';
+
 /**
  * StickerDetail
  */
@@ -6117,7 +6119,7 @@ export type ListInvocationsData = {
         /**
          * Status
          */
-        status?: string | null;
+        status?: StatusGroup | null;
         /**
          * Limit
          */

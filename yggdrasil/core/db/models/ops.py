@@ -27,8 +27,9 @@ class Invocation(Base):
     # e.g. to let the asker recall it. QQ ids repeat, so only look up recent rows.
     reply_qq_message_id: Mapped[int | None]
     request_text: Mapped[str] = mapped_column(Text, default="")
-    # ok | done | silent | blocked_input | review | rejected | dropped | failed | ratelimited | cancelled
-    # (ops runs: done | reply | handoff)
+    # running | ok | done | silent | blocked_input | review | rejected | dropped | failed | ratelimited | cancelled
+    # (ops runs: done | reply | handoff until 2026-11); the console filters by groups of them
+    # (app.admin.invocations)
     status: Mapped[str] = mapped_column(Text, default="running")
     models: Mapped[list[Any]] = mapped_column(default=list)
     tokens_in: Mapped[int] = mapped_column(default=0)

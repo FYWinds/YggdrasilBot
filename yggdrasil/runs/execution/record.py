@@ -95,6 +95,27 @@ async def start_row(
         return row.id
 
 
+async def limited_row(
+    *, group_id: int | None, user_id: int, handler: str, trigger_message_id: int, request_text: str, why: str
+) -> None:
+    """The row of a request the limits refused, for which no run starts. Never raises."""
+    try:
+        async with get_session() as session:
+            session.add(
+                Invocation(
+                    group_id=group_id,
+                    user_id=user_id,
+                    handler=handler,
+                    trigger_qq_message_id=trigger_message_id,
+                    request_text=request_text[:2000],
+                    status="ratelimited",
+                    error=why,
+                )
+            )
+    except Exception:
+        LOGGER.exception("failed to record a rate limited request of user {} in group {}", user_id, group_id)
+
+
 async def save_verdict(invocation_id: UUID, v: Verdict) -> None:
     async with get_session() as session:
         session.add(

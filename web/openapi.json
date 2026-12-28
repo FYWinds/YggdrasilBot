@@ -3847,7 +3847,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "$ref": "#/components/schemas/StatusGroup"
                 },
                 {
                   "type": "null"
@@ -9978,6 +9978,17 @@
           "count"
         ],
         "title": "StatusCount"
+      },
+      "StatusGroup": {
+        "type": "string",
+        "enum": [
+          "running",
+          "answered",
+          "silent",
+          "blocked",
+          "failed",
+          "cancelled"
+        ]
       },
       "StickerDetail": {
         "properties": {

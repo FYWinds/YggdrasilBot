@@ -10,7 +10,14 @@ from yggdrasil.core.settings import Settings
 from yggdrasil.domain.delivery.send import react
 from yggdrasil.qq.client import QQ
 from yggdrasil.qq.model import Incoming
-from yggdrasil.runs.execution import ratelimit, recalls
+from yggdrasil.runs.execution import ratelimit, recalls, record
+
+_WHY = {
+    "user_minute": "这个人一分钟内请求太多",
+    "user_day": "这个人今天的次数用完了",
+    "group_minute": "这个群一分钟内请求太多",
+    "group_tokens": "这个群今天的 token 用完了",
+}
 
 
 async def admitted(
@@ -33,19 +40,31 @@ async def admitted(
         INVOCATIONS.add(1, {"handler": handler, "outcome": "repeat"})
         await react(qq, group_id, message_id, settings.interaction.silent_emoji)
         return
+
+    async def refuse(why: str) -> None:
+        await react(qq, group_id, message_id, settings.interaction.ratelimited_emoji)
+        await record.limited_row(
+            group_id=group_id,
+            user_id=user_id,
+            handler=handler,
+            trigger_message_id=message_id,
+            request_text=incoming.text,
+            why=why,
+        )
+
     answered = False
     try:
         if reason := await ratelimit.check(group_id, user_id, settings.ratelimit, superuser=superuser):
             LOGGER.info("rate limited ({}) user={} group={}", reason, user_id, group_id)
             INVOCATIONS.add(1, {"handler": handler, "outcome": "ratelimited"})
-            await react(qq, group_id, message_id, settings.interaction.ratelimited_emoji)
+            await refuse(_WHY[reason])
             return
         with recalls.watch(group_id, message_id) as watch:
             async with ratelimit.slot(group_id, user_id, settings.ratelimit) as granted:
                 if not granted:
                     LOGGER.info("request dropped: queue full or timed out user={} group={}", user_id, group_id)
                     INVOCATIONS.add(1, {"handler": handler, "outcome": "busy"})
-                    await react(qq, group_id, message_id, settings.interaction.ratelimited_emoji)
+                    await refuse("排队的请求太多，或等得太久")
                     return
                 if watch.stopped:
                     LOGGER.info("{} request recalled while queued user={} group={}", handler, user_id, group_id)

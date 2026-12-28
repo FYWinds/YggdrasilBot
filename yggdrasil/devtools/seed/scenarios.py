@@ -263,7 +263,7 @@ RUNS: list[Run] = [
         "cancelled",
         [Turn([("read_file", {"handle": "file#1"})], say="我打开表格看看。")],
     ),
-    Run("ask_rl", "chat", "ratelimited"),
+    Run("ask_rl", "chat", "ratelimited", error="这个人一分钟内请求太多"),
     Run(
         "ops_reviews",
         "ops",

@@ -41,6 +41,17 @@ def trace_url(trace_id: str | None) -> str | None:
     return f"{APP_CONFIG.grafana_url.rstrip('/')}/explore?left={quote(json.dumps(left, separators=(',', ':')))}"
 
 
+type StatusGroup = Literal["running", "answered", "silent", "blocked", "failed", "cancelled"]
+_GROUPS: dict[StatusGroup, tuple[str, ...]] = {
+    "running": ("running",),
+    "answered": ("ok", "reply", "done"),
+    "silent": ("silent", "handoff"),
+    "blocked": ("blocked_input", "review", "rejected", "ratelimited"),
+    "failed": ("failed", "dropped"),
+    "cancelled": ("cancelled",),
+}
+
+
 class InvocationSummary(BaseModel):
     id: UUID
     created_at: datetime
@@ -126,7 +137,7 @@ async def list_invocations(
     group_id: int | None = None,
     user_id: int | None = None,
     handler: str | None = None,
-    status: str | None = None,
+    status: StatusGroup | None = None,
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
 ) -> Page[InvocationSummary]:
@@ -140,7 +151,7 @@ async def list_invocations(
     if handler:
         cond.append(Invocation.handler == handler)
     if status:
-        cond.append(Invocation.status == status)
+        cond.append(Invocation.status.in_(_GROUPS[status]))
     async with get_session() as s:
         total = await s.scalar(select(func.count()).select_from(Invocation).where(*cond)) or 0
         rows = (
