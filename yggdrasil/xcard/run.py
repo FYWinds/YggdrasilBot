@@ -10,7 +10,7 @@ from yggdrasil.execution import recalls
 from yggdrasil.execution.runner import RunExecutor, RunPorts
 from yggdrasil.ingest.normalize import normalize
 from yggdrasil.llm.errors import describe
-from yggdrasil.llm.registry import TaskNotConfigured, sees_images
+from yggdrasil.llm.registry import TaskNotConfigured
 from yggdrasil.media import IMAGE_MAX_DOWNLOAD, compact_image, download, gif
 from yggdrasil.pipeline import repeats
 from yggdrasil.pipeline.invoke import admitted
@@ -120,11 +120,9 @@ class CardRun:
 
         content = lay_out(post)
         pictures = await load_pictures(content)
-        seen: dict[int, list[bytes]] = {}
-        if sees_images("translate"):
-            seen = {n: loaded for n, p in enumerate(pictures.photos, 1) if (loaded := [b for b in p if b])}
-            for blob in (b for shown in seen.values() for b in shown):
-                self.exec.notes.image(blob, "image/jpeg")
+        seen = {n: [b for b in photos if b] for n, photos in enumerate(pictures.photos, 1)}
+        for blob in (b for shown in seen.values() for b in shown):
+            self.exec.notes.image(blob, "image/jpeg")
         ident = await identity(self.qq)
         self.exec.notes.bot = (ident.self_id, self.settings.persona.name)
         deps = Deps(
@@ -163,7 +161,7 @@ class CardRun:
         return await self.exec.finish("failed", error)
 
     async def _deliver(self, content: Content, png: bytes, self_id: int, nickname: str) -> str:
-        """The card, then the GIFs of the post as they move."""
+        """The card, then the GIFs of the post as they move, together in one message."""
         group_id, user_id, message_id = self.incoming.group_id, self.incoming.user_id, self.incoming.message_id
         gifs = asyncio.create_task(_gifs(content))  # converted while the card is on its way
         try:
@@ -185,20 +183,20 @@ class CardRun:
             except MessageDropped:
                 await self.exec.status_react(self.settings.interaction.review_emoji)
                 return await self.exec.finish("dropped", None)
-            for moving in await gifs:
+            if moving := await gifs:
                 try:
                     await send_image(
                         self.qq,
                         group_id=group_id,
                         user_id=user_id,
                         reply_to=None,
-                        images=[moving],
+                        images=moving,
                         text="",
                         self_id=self_id,
                         nickname=nickname,
                     )
                 except Exception as e:  # the card is out: the run answered
-                    LOGGER.warning("sending a gif of x post {} failed: {!r}", self.pid, e)
+                    LOGGER.warning("sending the gifs of x post {} failed: {!r}", self.pid, e)
         finally:
             gifs.cancel()
         return await self.exec.finish("ok", None, reply_qq_message_id=sent)
@@ -207,13 +205,15 @@ class CardRun:
 async def _gifs(content: Content) -> list[bytes]:
     """The GIFs of the post and of the one it quotes, unless the card withholds them."""
     entries = [e for e in (content.main, content.main.quote) if e is not None and not e.withheld]
-    made = await asyncio.gather(*(_gif(m.video) for e in entries for m in e.photos if m.video))
+    urls = [m.video for e in entries for m in e.photos if m.video]
+    made = await asyncio.gather(*(_gif(url, gif.MAX_BYTES // len(urls)) for url in urls))
     return [g for g in made if g is not None]
 
 
-async def _gif(url: str) -> bytes | None:
+async def _gif(url: str, max_bytes: int) -> bytes | None:
     try:
-        return await asyncio.to_thread(gif.from_video, await download(url, IMAGE_MAX_DOWNLOAD, guarded=True))
+        video = await download(url, IMAGE_MAX_DOWNLOAD, guarded=True)
+        return await asyncio.to_thread(gif.from_video, video, max_bytes)
     except Exception as e:
         LOGGER.warning("x gif {} failed: {!r}", url, e)
         return None

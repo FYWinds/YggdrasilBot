@@ -8,7 +8,7 @@ import av
 import pytest
 from PIL import Image
 from pydantic_ai.exceptions import ContentFilterError
-from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
+from pydantic_ai.messages import BinaryContent, ModelMessage, ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo
 
 from tests.support.groups import fresh_group
@@ -45,7 +45,7 @@ def _post() -> x.Post:
         author="Tristan",
         handle="tristan",
         text="secret main text",
-        media=[moving],
+        media=[moving, moving],
         quote=x.Post(id="2114311011561812000", author="Bob", handle="bob", text="quoted text"),
         thread=[
             x.Post(id="2114311011561811000", author="Carol", handle="carol", text="what came before"),
@@ -84,7 +84,7 @@ def sent(monkeypatch: pytest.MonkeyPatch, snapshot: Callable[..., Snapshot]) -> 
     monkeypatch.setattr(card, "download", download)
     monkeypatch.setattr(xcard, "download", download)
     monkeypatch.setattr(xcard, "render", render)
-    monkeypatch.setattr(gif, "from_video", lambda _data: b"GIF89a")
+    monkeypatch.setattr(gif, "from_video", lambda _data, _max_bytes: b"GIF89a")
     monkeypatch.setattr(send, "keep_pictures", keep_pictures)
     monkeypatch.setattr(send, "record_self", lambda *args: out.recorded.append(args[-1]))
     return out
@@ -118,7 +118,8 @@ async def test_the_card_shows_both_languages_and_a_quote_of_it_reads_them(sent: 
         assert shown in sent.html
     assert "what came after" not in sent.html
     assert f"由 {Settings().persona.name} 渲染" in sent.html
-    assert len(qq.called("send")) == 2  # the card, then the moving GIF
+    # The card, then its GIFs in one message.
+    assert [sum(s["type"] == "image" for s in c["segments"]) for c in qq.called("send")] == [1, 2]
     first = sent.recorded[0]
     line = normalize(first).text
     assert "主帖译文" in line
@@ -149,6 +150,24 @@ async def test_a_card_the_classifier_blocked_goes_out_without_the_posts(sent: Se
     assert "安全分类器拦截" in sent.html
     assert not any(words in sent.html for words in ("what came before", "secret main text", "quoted text"))
     assert len(qq.called("send")) == 1
+
+
+async def test_every_picture_on_the_card_was_shown_to_the_model(sent: Sent, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def read_post(_pid: str, _api: Any) -> x.Post:
+        post = _post()
+        assert post.quote is not None
+        for p in (post, post.quote, *post.thread):
+            p.media = [x.Media("photo", f"https://pbs.twimg.com/{p.id}-{i}.jpg") for i in range(4)]
+        return post
+
+    monkeypatch.setattr(x, "read_post", read_post)
+    model = Script(_translated({1: "一", 2: "二", 3: "三"}))
+    await _run(model, sent)
+
+    contents = [c for m in model.seen[0] for p in m.parts if isinstance(c := getattr(p, "content", None), list)]
+    judged = [c for content in contents for c in content if isinstance(c, BinaryContent)]
+    assert len(judged) == sent.html.count('<div class="photo">') == 1 + 4 + 1
+    assert sent.html.count(">+3<") == 2  # the post above and the quoted one say what they leave out
 
 
 def test_find_post_reads_the_command_then_the_quoted_message() -> None:

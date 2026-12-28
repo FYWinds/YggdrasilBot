@@ -15,8 +15,6 @@ from yggdrasil.prompts import render
 from yggdrasil.tools import x
 from yggdrasil.xcard.content import Content, Entry
 
-MAX_PICTURES = 8  # shown to the model
-
 
 class Translation(BaseModel):
     n: int = Field(description="段落编号")
@@ -34,7 +32,8 @@ class CardTranslation(BaseModel):
 
 
 def _prompt(content: Content, pictures: Mapping[int, list[bytes]], nonce: str) -> list[UserContent]:
-    """The numbered posts and their numbered texts, then ``pictures`` (by post number)."""
+    """The numbered posts and their numbered texts, then ``pictures`` (by post number): all that the card shows, since
+    the model judges them too."""
     blocks, n = [], 0
     for number, entry in enumerate(content.entries(), 1):
         lines = []
@@ -45,11 +44,9 @@ def _prompt(content: Content, pictures: Mapping[int, list[bytes]], nonce: str) -
         author = x.who(entry.post).replace(nonce, "")
         blocks.append(f"<帖子-{nonce}>\n帖子 {number}，作者 {author}\n{body}\n</帖子-{nonce}>")
     prompt: list[UserContent] = ["\n\n".join(blocks)]
-    left = MAX_PICTURES
     for number, shown in pictures.items():
-        for picture in shown[:left]:
+        for picture in shown:
             prompt += [f"帖子 {number} 的图：", BinaryContent(picture, media_type="image/jpeg")]
-        left -= len(shown[:left])
     return prompt
 
 

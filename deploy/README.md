@@ -314,7 +314,7 @@ Everything that changes at runtime lives in the database and takes effect immedi
    |---|---|---|
    | `chat` | answering in groups (the main agent) | strong, tool calling; vision recommended |
    | `tldr` | summaries of messages, links, files, forwards | tool calling |
-   | `translate` | X posts as Chinese cards (`xgg <link>`) | tool calling; vision recommended (it also judges the pictures) |
+   | `translate` | X posts as Chinese cards (`xgg <link>`) | vision (it also judges the pictures), tool calling |
    | `vision` | describing images for models that can't see | vision |
    | `ops` | the superuser's natural-language admin agent | tool calling |
    | `quick_ack` | short notices in the persona's voice | cheap |

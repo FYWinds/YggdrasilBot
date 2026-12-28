@@ -67,12 +67,12 @@ TASKS = (
 TASK_NEEDS: dict[str, tuple[str, ...]] = {
     "vision": ("vision",),
     "sticker": ("vision", "tools"),
+    "translate": ("vision", "tools"),
     "image": ("image_output",),
     **dict.fromkeys(
         (
             "chat",
             "tldr",
-            "translate",
             "ops",
             "agent",
             "memory_topic",

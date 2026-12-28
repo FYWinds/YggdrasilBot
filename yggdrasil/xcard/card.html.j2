@@ -27,6 +27,7 @@
 .xc .n2 .photo { height: 320px; }
 .xc .n3 .photo:first-child { grid-row: span 2; height: 463px; }
 .xc .badge { position: absolute; left: 10px; bottom: 10px; padding: 1px 8px; border-radius: 6px; background: rgba(0, 0, 0, .72); color: #fff; font-size: 13px; font-weight: 700; }
+.xc .rest { position: absolute; right: 10px; bottom: 10px; padding: 2px 12px; border-radius: 14px; background: rgba(0, 0, 0, .72); color: #fff; font-size: 17px; font-weight: 700; }
 .xc .play { position: absolute; left: 50%; top: 50%; width: 60px; height: 60px; margin: -30px 0 0 -30px; border-radius: 50%; background: rgba(29, 155, 240, .92); border: 3px solid #fff; }
 .xc .play::after { content: ""; position: absolute; left: 21px; top: 15px; border: solid transparent; border-width: 12px 0 12px 19px; border-left-color: #fff; }
 .xc .missing { padding: 20px; color: #536471; font-size: 14px; text-align: center; }
@@ -67,6 +68,7 @@
 {% if shown[loop.index0] %}<img src="{{ shown[loop.index0] | src }}">{% else %}<div class="missing">图片没有加载出来</div>{% endif %}
 {% if media.kind == "video" %}<div class="play"></div>{% endif %}
 {% if media.kind == "gif" %}<div class="badge">GIF</div>{% elif media.duration_s %}<div class="badge">{{ media.duration_s | clock }}</div>{% endif %}
+{% if loop.last and entry.more_photos %}<div class="rest">+{{ entry.more_photos }}</div>{% endif %}
 </div>
 {% endfor %}
 </div>

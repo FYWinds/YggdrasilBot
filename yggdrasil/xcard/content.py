@@ -6,7 +6,8 @@ from typing import Literal
 from yggdrasil.tools import x
 
 MAX_ABOVE = 3  # posts of the conversation shown above the one that was asked for, the nearest ones
-MAX_PHOTOS = 4
+_MAIN_PHOTOS = 4
+_SIDE_PHOTOS = 1  # a post above, a quoted post
 _MAIN_CHARS = 800
 _SIDE_CHARS = 300  # a post above, a quoted post, a community note
 _SUMMARY_CHARS = 60
@@ -29,12 +30,13 @@ class Part:
 class Entry:
     post: x.Post
     parts: list[Part]
+    photos: list[x.Media]  # the ones shown
     quote: "Entry | None" = None
     withheld: str = ""  # why neither the text nor the pictures are shown
 
     @property
-    def photos(self) -> list[x.Media]:
-        return self.post.media[:MAX_PHOTOS]
+    def more_photos(self) -> int:
+        return len(self.post.media) - len(self.photos)
 
 
 @dataclass(slots=True)
@@ -58,7 +60,7 @@ def _part(kind: Kind, text: str, limit: int, votes: int = 0) -> Part | None:
     return Part(kind, text[:limit].rstrip() + "…", left_out=len(text) - limit, votes=votes)
 
 
-def _entry(post: x.Post, limit: int) -> Entry:
+def _entry(post: x.Post, limit: int, photos: int) -> Entry:
     parts = [
         _part("text", post.text, limit),
         _part("title", post.article_title, limit),
@@ -66,16 +68,16 @@ def _entry(post: x.Post, limit: int) -> Entry:
         *(_part("option", label, limit, votes=votes) for label, votes in post.poll),
         _part("note", post.community_note, _SIDE_CHARS),
     ]
-    quote = _entry(post.quote, _SIDE_CHARS) if post.quote is not None else None
-    return Entry(post, [p for p in parts if p is not None], quote)
+    quote = _entry(post.quote, _SIDE_CHARS, _SIDE_PHOTOS) if post.quote is not None else None
+    return Entry(post, [p for p in parts if p is not None], post.media[:photos], quote)
 
 
 def lay_out(post: x.Post) -> Content:
     # Ids grow with time, and a conversation holds the posts this one answers and the author's own that follow it.
     above = [p for p in post.thread if int(p.id) < int(post.id)]
     return Content(
-        main=_entry(post, _MAIN_CHARS),
-        above=[_entry(p, _SIDE_CHARS) for p in above[-MAX_ABOVE:]],
+        main=_entry(post, _MAIN_CHARS, _MAIN_PHOTOS),
+        above=[_entry(p, _SIDE_CHARS, _SIDE_PHOTOS) for p in above[-MAX_ABOVE:]],
         skipped_above=len(above[:-MAX_ABOVE]),
         more_below=len(post.thread) - len(above),
     )
