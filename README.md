@@ -347,6 +347,11 @@ Each image is released by its own git tag; one commit may carry several:
 | `render-vX.Y.Z` | `yggdrasil-render:vX.Y.Z` |
 | `browser-vX.Y.Z` | `yggdrasil-browser:vX.Y.Z` |
 
+## Sponsors
+
+**[NearToken](https://neartoken.cc)** sponsors YggdrasilBot. It is a unified AI API gateway: one OpenAI-compatible
+API key for the models of many providers.
+
 ## Acknowledgements
 
 YggdrasilBot is built on these open-source projects. Thanks to everyone who writes and maintains them.
