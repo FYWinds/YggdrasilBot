@@ -370,7 +370,9 @@ async def build_context(
         people = People(bot_name, self_ids=frozenset({self_id}))
     # Model-facing texts: mentions as 名字(QQ), the bot as {bot_name}(你).
     trigger.text = normalize(trigger.segments, people.mention).text
-    target.text = trigger.text if target is trigger else normalize(target.segments, people.mention).text
+    if target is not trigger:
+        said = normalize(target.segments, people.mention).text
+        target.text = "\n".join(filter(None, (said, card_text(target.segments))))
     request_text = people.mentions(request_text)
 
     # The messages the request is about register first: their handles are focus (attached up front).

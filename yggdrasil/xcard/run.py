@@ -23,7 +23,7 @@ from yggdrasil.tools import x
 from yggdrasil.tools.errors import ToolError
 from yggdrasil.tools.render import render
 from yggdrasil.triggers.index import Resolved
-from yggdrasil.xcard.card import load_pictures, page
+from yggdrasil.xcard.card import Pictures, load_pictures, page
 from yggdrasil.xcard.content import Content, described, lay_out
 from yggdrasil.xcard.translate import translate
 
@@ -147,7 +147,7 @@ class CardRun:
             LOGGER.warning("x card {}: {}", self.pid, warning)
         if self.exec.watch.stopped:
             return await self.exec.stopped()
-        return await self._deliver(content, png, ident.self_id, ident.nickname)
+        return await self._deliver(content, pictures, png, ident.self_id, ident.nickname)
 
     async def _give_up(self, words: str, error: str) -> str:
         await send_reply_text(
@@ -160,10 +160,10 @@ class CardRun:
         )
         return await self.exec.finish("failed", error)
 
-    async def _deliver(self, content: Content, png: bytes, self_id: int, nickname: str) -> str:
+    async def _deliver(self, content: Content, pictures: Pictures, png: bytes, self_id: int, nickname: str) -> str:
         """The card, then the GIFs of the post as they move, together in one message."""
         group_id, user_id, message_id = self.incoming.group_id, self.incoming.user_id, self.incoming.message_id
-        gifs = asyncio.create_task(_gifs(content))  # converted while the card is on its way
+        gifs = asyncio.create_task(_gifs(content, pictures))  # converted while the card is on its way
         try:
             picture = await asyncio.to_thread(compact_image, png, ours=True)
             try:
@@ -202,10 +202,16 @@ class CardRun:
         return await self.exec.finish("ok", None, reply_qq_message_id=sent)
 
 
-async def _gifs(content: Content) -> list[bytes]:
-    """The GIFs of the post and of the one it quotes, unless the card withholds them."""
-    entries = [e for e in (content.main, content.main.quote) if e is not None and not e.withheld]
-    urls = [m.video for e in entries for m in e.photos if m.video]
+async def _gifs(content: Content, pictures: Pictures) -> list[bytes]:
+    """The GIFs of the post and of the one it quotes, unless the card withholds them or the cover did not load: the
+    model judged them by it."""
+    urls = [
+        m.video
+        for entry, covers in zip(content.entries(), pictures.photos, strict=True)
+        if (entry is content.main or entry is content.main.quote) and not entry.withheld
+        for m, cover in zip(entry.photos, covers, strict=True)
+        if m.video and cover
+    ]
     made = await asyncio.gather(*(_gif(url, gif.MAX_BYTES // len(urls)) for url in urls))
     return [g for g in made if g is not None]
 

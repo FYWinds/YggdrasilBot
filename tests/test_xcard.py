@@ -140,6 +140,17 @@ async def test_a_refused_post_shows_why_and_nothing_of_itself(sent: Sent) -> Non
     assert len(qq.called("send")) == 1  # its GIF stays out too
 
 
+async def test_a_gif_whose_cover_did_not_load_stays_out(sent: Sent, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def no_covers(url: str, _limit: int, **_: Any) -> bytes:
+        raise OSError(url)
+
+    monkeypatch.setattr(card, "download", no_covers)
+    status, qq = await _run(Script(_translated({1: "一", 2: "二", 3: "三"})), sent)
+
+    assert status == "ok"
+    assert len(qq.called("send")) == 1  # the model never saw what the GIFs show
+
+
 async def test_a_card_the_classifier_blocked_goes_out_without_the_posts(sent: Sent) -> None:
     def blocked(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
         raise ContentFilterError("Content filter triggered. Finish reason: 'refusal'")

@@ -80,6 +80,21 @@ async def test_trigger_renders_self_mention(offline: None) -> None:
     assert '发送者="阿明(1000000002)"' in ctx.prompt
 
 
+@pytest.mark.parametrize("handler", ["chat", "tldr"])
+async def test_a_quoted_card_brings_its_full_text(offline: None, monkeypatch: pytest.MonkeyPatch, handler: str) -> None:
+    card = {"summary": "X 帖子卡片 @tristan：译文开头", "text": "原文：the whole post"}
+
+    async def own_segments(*_: Any) -> list[dict[str, Any]]:
+        return [{"type": "image", "data": {"card": card}}]
+
+    monkeypatch.setattr(context, "_own_segments", own_segments)
+    # QQ gives back a plain picture; what the card says is only in the segments stored when it was sent.
+    quoted = Message(5, 100, Sender(SELF, "Yggdrasil"), 1760000000, [{"type": "image", "data": {}}])
+    ctx = await _context(_event("这条在说什么", quoted), handler, "这条在说什么")
+    assert "译文开头" in ctx.prompt
+    assert "the whole post" in ctx.prompt
+
+
 async def test_context_display_lists_only_the_recent_messages_the_prompt_kept(
     offline: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
