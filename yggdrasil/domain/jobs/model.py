@@ -40,7 +40,6 @@ STATUS_TEXT = {
     "timeout": "超时",
     "cancelled": "已取消",
 }
-KIND_TEXT = {"command": "后台命令", "agent": "后台大任务"}
 
 
 def job_dir(job_id: str) -> str:
@@ -91,30 +90,24 @@ class Job:
     """The field types also say how ``from_hash`` reads the Redis hash: ``Opt`` stores None as "", ``Json`` as JSON."""
 
     id: str
-    kind: JobKind
     group_id: int
     user_id: int
     trigger_message_id: Opt[int]
     invocation_id: Opt[str]
     request_text: str
     title: str
-    spec: str  # the script (command) or the task (agent)
+    spec: str  # the script
     workspace: str  # the workspace's name in its group
     claim: str
     created_at: float
     deadline: float
+    kind: JobKind = "command"  # "agent" only in the archive: tasks of the coding agent there was until 2026-12
     status: JobStatus = "starting"
     pid: Opt[int] = None
     ended_at: Opt[float] = None
     exit_code: Opt[int] = None
     result: str = ""
     error: str = ""
-    progress: str = ""
-    model: str = ""
-    driver: str = ""  # omp.DriverState as JSON (agent jobs)
-    images: Json[list[dict[str, str]]] = field(default_factory=list)  # {"path", "caption"} from omp's show
-    links: Json[list[dict[str, Any]]] = field(default_factory=list)  # {"port", "url"} from omp's publish
-    usage: Json[dict[str, int]] = field(default_factory=dict)  # relay usage (agent jobs)
     handles: Json[dict[str, Any]] = field(default_factory=dict)  # the requesting run's handles (Handles.dump)
     renewed_at: float = 0.0
     cancel: str = ""  # who asked to cancel: "chat:<qq>" / "admin:<email>"; written only by ``cancel``

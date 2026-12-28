@@ -31,12 +31,10 @@ from yggdrasil.domain.moderation.review import expire_loop, refresh_pending
 from yggdrasil.domain.stickers import collect as sticker_collect
 from yggdrasil.domain.stickers.drop import deliver_forever
 from yggdrasil.domain.stores.seed import seed_defaults
-from yggdrasil.llm.relay.server import start_relay, stop_relay
 from yggdrasil.qq import hooks, milky_link, state
 from yggdrasil.qq.client import client
 from yggdrasil.qq.milky import Adapter as MilkyAdapter
-from yggdrasil.runs.agent import bridge_http
-from yggdrasil.runs.execution import tokens
+from yggdrasil.runs.agent.bridge_http import start_bridge, stop_bridge
 from yggdrasil.runs.execution.record import fail_stale_running
 from yggdrasil.runs.ops import panel
 from yggdrasil.runs.pipeline.report import run_report
@@ -203,7 +201,6 @@ def main() -> None:
         WRITER.register_hook(sticker_collect.ingest_hook)
         WRITER.register_hook(gallery_collect.ingest_hook)
         runner().report = run_report
-        runner().bill = tokens.add
         Agent.instrument_all(
             InstrumentationSettings(
                 include_content=snap.settings().privacy.capture_llm_content, include_binary_content=False
@@ -223,12 +220,12 @@ def main() -> None:
         if manager().configured:
             # Background jobs: resumes whatever was running before this process started.
             _tasks.append(asyncio.create_task(runner().run_forever(), name="sandbox-jobs"))
-        await start_relay(bridge_http.ROUTES)  # after runtime.load: it routes by the snapshot's agent route
+        await start_bridge()
         LOGGER.info("yggdrasil bot started on {}:{}", APP_CONFIG.host, APP_CONFIG.port)
 
     @driver.on_shutdown
     async def _shutdown() -> None:
-        await stop_relay()
+        await stop_bridge()
         for task in _tasks:
             task.cancel()
         for task in _tasks:

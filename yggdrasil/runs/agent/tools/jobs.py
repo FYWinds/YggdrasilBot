@@ -1,6 +1,6 @@
-"""Background job tools for chat (part of the sandbox suite): ``background``, ``delegate``, ``jobs``,
-``cancel_job``. The jobs themselves live in ``yggdrasil.domain.jobs.runner``; a finished job reports back through a
-synthetic chat invocation (``yggdrasil.runs.pipeline.report``), which keeps only ``jobs``."""
+"""Background job tools for chat (part of the sandbox suite): ``background``, ``jobs``, ``cancel_job``. The jobs
+themselves live in ``yggdrasil.domain.jobs.runner``; a finished job reports back through a synthetic chat invocation
+(``yggdrasil.runs.pipeline.report``), which keeps only ``jobs``."""
 
 import time
 from collections.abc import Awaitable, Callable
@@ -8,15 +8,13 @@ from collections.abc import Awaitable, Callable
 from pydantic_ai import RunContext, Tool
 
 from yggdrasil.core.errors import ToolError
-from yggdrasil.domain.jobs.model import KIND_TEXT, STATUS_TEXT, Job, Requester, fmt_duration
+from yggdrasil.domain.jobs.model import STATUS_TEXT, Job, Requester, fmt_duration
 from yggdrasil.domain.jobs.runner import runner
-from yggdrasil.llm import relay
 from yggdrasil.runs.agent.bridge import allowed_tools
 from yggdrasil.runs.agent.deps import Deps
 from yggdrasil.runs.agent.tools.base import ToolResult, chat_tool, group_of, session_of
-from yggdrasil.sandbox import SandboxError
 
-JOB_CONTROL_TOOLS = frozenset({"background", "delegate", "cancel_job"})
+JOB_CONTROL_TOOLS = frozenset({"background", "cancel_job"})
 """Tools a report invocation must not get (it may only look at jobs)."""
 _CANCEL_WAIT_S = 20.0
 
@@ -38,7 +36,7 @@ def _requester(deps: Deps) -> Requester:
 def _started(job: Job) -> str:
     minutes = int((job.deadline - job.created_at) // 60)
     return (
-        f"已在工作区「{job.workspace}」后台开始{KIND_TEXT[job.kind]} {job.id}「{job.title}」，最长 {minutes} 分钟"
+        f"已在工作区「{job.workspace}」后台开始任务 {job.id}「{job.title}」，最长 {minutes} 分钟"
         "（工作区会保留到它结束）。结束后会自动在群里回复请求者结果，不用等它。"
         "现在直接回复群友：任务已经开始、大概要做什么、做完会自动通知；不要编造结果。"
     )
@@ -53,46 +51,13 @@ async def background(ctx: RunContext[Deps], script: str, title: str) -> ToolResu
     if not script.strip():
         raise ToolError("脚本不能为空")
     name = await session.require()
-    job = await runner().start_command(
-        _requester(ctx.deps), session.backend, workspace=name, script=script, title=title
-    )
+    job = await runner().start(_requester(ctx.deps), session.backend, workspace=name, script=script, title=title)
     return _started(job)
 
 
-@chat_tool("delegate")
-async def delegate(
-    ctx: RunContext[Deps], task: str, title: str, workspace: str | None = None, new: bool = False, description: str = ""
-) -> ToolResult:
-    """把一个需要多步完成的活交给工作区里的编程 agent 在后台快速做完（它有命令行、读写文件、带浏览器的
-    Python，能自己验证效果），适合「搭个小网站并测好」「把这个仓库跑起来」这类几分钟能做出来的活，有时限，
-    到时会被叫停并汇报已完成的部分。task 由你改写，不要照搬群友的原话：收窄成明确的小目标，写清目标、
-    要用的文件或数据在哪、验收标准、交付物（图、公开链接、文件），并在开头写明「快速完成、只做能用的最小
-    结果、禁止深入处理和过度思考、禁止过度探索，卡住就停下说明」。它看不到聊天记录，也没法向你提问；它的
-    环境和你的 py kernel 不同，task 里只写要什么结果，不要指定函数、工具或端口。
-    title 是一句话的任务名（≤20 字）。结束后会自动在群里把结果回复给请求者。
-    workspace 选在哪个工作区做，用法同 open_workspace：现有的名字就接着用它（同一话题的后续活），配合
-    new=True 和 description 就新建一个；不填用当前选中的工作区。工作区会保留到任务结束。
-    一两分钟内能自己用 sh / py 做完的事不要委托。"""
-    session = session_of(ctx)
-    if not task.strip():
-        raise ToolError("任务描述不能为空")
-    notes: list[str] = []
-    try:
-        if workspace is not None and workspace.strip():
-            opened = await session.open(workspace.strip().lower(), new=new, description=description)
-            notes.append(await session.summary(opened, files=False))
-        elif new:
-            raise ToolError("new=True 时要用 workspace 写新工作区的名字")
-        name = await session.require()
-        job = await runner().start_agent(_requester(ctx.deps), session.backend, workspace=name, task=task, title=title)
-    except SandboxError as e:
-        raise ToolError("\n".join([*notes, str(e)])) from e
-    return "\n".join([*notes, _started(job)])
-
-
-def describe_job(job: Job, *, now: float, detail: bool = False) -> str:
-    """One job for the model: id, kind, status, timing, progress; ``detail`` adds the result excerpt."""
-    head = f"- {job.id} {KIND_TEXT[job.kind]}「{job.title}」（工作区 {job.workspace}）{STATUS_TEXT[job.status]}"
+def describe_job(job: Job, *, now: float) -> str:
+    """One job for the model: id, status, timing, and an excerpt of its result."""
+    head = f"- {job.id}「{job.title}」（工作区 {job.workspace}）{STATUS_TEXT[job.status]}"
     if job.running:
         head += f"，已运行 {fmt_duration(now - job.created_at)}，最多还剩 {fmt_duration(job.deadline - now)}"
         if job.cancel:
@@ -100,26 +65,22 @@ def describe_job(job: Job, *, now: float, detail: bool = False) -> str:
     elif job.ended_at is not None:
         head += f"，用时 {fmt_duration(job.ended_at - job.created_at)}，{fmt_duration(now - job.ended_at)}前结束"
     lines = [head]
-    if job.progress and job.running:
-        lines.append(f"  进度：{job.progress}")
-    if detail and not job.running:
+    if not job.running:
         if job.error:
             lines.append(f"  原因：{job.error[:300]}")
         if job.result:
             lines.append(f"  结果摘要：{job.result[:300]}")
-    for link in job.links:
-        lines.append(f"  公开链接：{link.get('url')}（端口 {link.get('port')}）")
     return "\n".join(lines)
 
 
 @chat_tool("jobs")
 async def jobs(ctx: RunContext[Deps]) -> ToolResult:
-    """查看本群的后台任务（运行中的和最近结束的）：编号、状态、用时、进度。"""
+    """查看本群的后台任务（运行中的和最近结束的）：编号、状态、用时、结果摘要。"""
     items = await runner().for_group(group_of(ctx, "只有群聊有后台任务"), limit=8)
     if not items:
         return "本群最近没有后台任务"
     now = time.time()
-    return "\n".join(describe_job(j, now=now, detail=True) for j in items)
+    return "\n".join(describe_job(j, now=now) for j in items)
 
 
 @chat_tool("cancel_job")
@@ -135,15 +96,11 @@ async def cancel_job(ctx: RunContext[Deps], job_id: str) -> ToolResult:
         return f"任务 {job.id} 已经结束了（{STATUS_TEXT[job.status]}），不用取消"
     done = await r.wait_finished(job.id, within=_CANCEL_WAIT_S)
     if done is not None and not done.running:
-        return f"已取消任务 {job.id}「{job.title}」。\n" + describe_job(done, now=time.time(), detail=True)
+        return f"已取消任务 {job.id}「{job.title}」。\n" + describe_job(done, now=time.time())
     return f"已请求取消任务 {job.id}「{job.title}」，几秒内会停下。"
 
 
 def job_tools() -> list[Tool[Deps]]:
-    """The job tools of the sandbox suite; ``delegate`` only when the LLM relay is configured. ``delegate`` may
-    switch the selected workspace, so it runs alone like ``open_workspace``."""
+    """The job tools of the sandbox suite."""
     fns: list[Callable[..., Awaitable[ToolResult]]] = [background, jobs, cancel_job]
-    tools: list[Tool[Deps]] = [Tool(fn, takes_ctx=True) for fn in fns]
-    if relay.relay_url() is not None:
-        tools.insert(1, Tool(delegate, takes_ctx=True, sequential=True))
-    return tools
+    return [Tool(fn, takes_ctx=True) for fn in fns]

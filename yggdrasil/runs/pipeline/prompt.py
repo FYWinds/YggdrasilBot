@@ -7,13 +7,13 @@ from yggdrasil.core.prompts import render
 from yggdrasil.core.runtime import snapshot
 from yggdrasil.core.settings import Settings, ToolSettings
 from yggdrasil.domain.chat.people import self_label
-from yggdrasil.llm.relay import relay_url
 from yggdrasil.runs.pipeline.session import SWITCH_MARK
+from yggdrasil.sandbox.grants import bridge_url
 
 
 def _bridged(cfg: ToolSettings) -> bool:
-    """Workspace code can call the bot's tools (agent.bridge): the relay is served and the limit allows calls."""
-    return cfg.bridge_run_limit > 0 and relay_url() is not None
+    """Workspace code can call the bot's tools (agent.bridge): the bridge is served and the limit allows calls."""
+    return cfg.bridge_run_limit > 0 and bridge_url() is not None
 
 
 def instructions(

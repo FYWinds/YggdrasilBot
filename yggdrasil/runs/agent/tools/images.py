@@ -1,7 +1,6 @@
 """Images the bot sends. The images it makes (``render_*``, ``generate_image``, the workspace's ``show()``) only become
 ``img#N`` handles; a reply sends the handles its sections name (``Section.images``: checked by
-:func:`check_reply_images`, resolved and moderated by :func:`reply_images` before delivery). A finished job's
-pictures are attached directly (:func:`attach_image`)."""
+:func:`check_reply_images`, resolved and moderated by :func:`reply_images` before delivery)."""
 
 import asyncio
 import io
@@ -24,7 +23,7 @@ from yggdrasil.runs.agent.deps import Deps
 from yggdrasil.runs.agent.tools.base import chat_tool, resolve_ref
 from yggdrasil.tools import render as renderer
 
-MAX_IMAGES = 4  # pictures per reply: the ones its sections embed plus a job report's attached ones
+MAX_IMAGES = 4  # pictures per reply
 
 
 def _verify_image(blob: bytes) -> None:
@@ -41,8 +40,7 @@ def _for_moderation(blob: bytes) -> bytes:
 
 
 def needs_image_check(settings: Settings) -> bool:
-    """Images the bot sends (embedded in a reply, attached to a job report, generated) follow the group's output
-    moderation switch."""
+    """Images the bot sends (embedded in a reply, generated) follow the group's output moderation switch."""
     return settings.moderation.enabled and settings.moderation.check_output
 
 
@@ -61,13 +59,6 @@ async def screen_image(deps: Deps, blob: bytes, *, call_id: str | None = None) -
         reason = "审核没通过" if verdict.category != "error" else "审核出错"
         raise ToolError(f"这张图{reason}（{verdict.category}），不能发；不要在正文里描述它的内容")
     return blob
-
-
-async def attach_image(deps: Deps, blob: bytes, caption: str) -> None:
-    """Moderate (when the group moderates output) and attach one picture after the reply's sections, whatever the
-    reply references: a finished job's pictures."""
-    picture = await asyncio.to_thread(compact_image, await screen_image(deps, blob), ours=True)
-    deps.images.append((picture, caption.strip()))
 
 
 def _made(deps: Deps, image: bytes, caption: str, by: Literal["render", "generate", "show"]) -> str:
@@ -144,7 +135,7 @@ async def render_html(ctx: RunContext[Deps], html: str, caption: str = "") -> st
 
 async def check_reply_images(ctx: RunContext[Deps], reply: BotReply) -> BotReply:
     """Output validator of the chat / tldr agents: ``Section.images`` may only name image handles of this
-    conversation, each once, and no more than the reply has room for next to any attached pictures."""
+    conversation, each once, and no more than a reply has room for."""
     if reply.mode not in ("forward", "plain"):
         return reply
     deps = ctx.deps
@@ -161,13 +152,8 @@ async def check_reply_images(ctx: RunContext[Deps], reply: BotReply) -> BotReply
             raise ModelRetry(f"images 里的 {key} 不是图片：只能写 img#N")
     if twice := [k for k, n in Counter(keys).items() if n > 1]:
         raise ModelRetry(f"{'、'.join(twice)} 在 images 里写了不止一次：每张图只放一次")
-    room = MAX_IMAGES - len(deps.images)
-    if len(keys) > room:
-        attached = f"，任务的 {len(deps.images)} 张图已经附上了" if deps.images else ""
-        raise ModelRetry(
-            f"一条回复最多发 {MAX_IMAGES} 张图{attached}；images 里写了 {len(keys)} 张，这次最多放 {room} 张，"
-            "只留最要紧的"
-        )
+    if len(keys) > MAX_IMAGES:
+        raise ModelRetry(f"一条回复最多发 {MAX_IMAGES} 张图；images 里写了 {len(keys)} 张，只留最要紧的")
     return reply.model_copy(update={"sections": sections})
 
 

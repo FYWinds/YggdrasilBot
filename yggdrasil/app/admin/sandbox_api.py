@@ -63,21 +63,8 @@ class JobEventOut(BaseModel):
     text: str
 
 
-class JobUsageOut(BaseModel):
-    requests: int
-    input_tokens: int
-    cached_tokens: int
-    output_tokens: int
-
-
-class JobLinkOut(BaseModel):
-    port: int
-    url: str
-
-
 class JobOut(BaseModel):
     id: str
-    kind: str
     group_id: int
     workspace: str
     user_id: int
@@ -86,19 +73,14 @@ class JobOut(BaseModel):
     created_at: datetime
     deadline: datetime
     ended_at: datetime | None
-    progress: str
     error: str
-    model: str
-    usage: Annotated[JobUsageOut | None, _EMPTY_AS_NONE]
-    links: list[JobLinkOut]
     cancel: str
     report: str
 
 
 class JobDetail(JobOut):
-    spec: str  # the script (command) or the task (agent)
+    spec: str  # the script
     result: str
-    images: list[str]
     report_invocation: Annotated[str | None, _EMPTY_AS_NONE]
     events: list[JobEventOut]  # oldest first
 
@@ -160,7 +142,6 @@ async def destroy_all_workspaces(actor: Actor) -> DestroyedOut:
 async def list_jobs(
     group_id: int | None = None,
     status: JobStatusFilter | None = None,
-    kind: Literal["command", "agent"] | None = None,
     q: str | None = None,
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
@@ -173,14 +154,12 @@ async def list_jobs(
         for j in active
         if (group_id is None or j.group_id == group_id)
         and (statuses is None or j.status in statuses)
-        and (kind is None or j.kind == kind)
         and (not q or archive.matches(j, q))
     ]
     shown = live[offset : offset + limit]
     archived, archived_total = await archive.search(
         group_id=group_id,
         statuses=statuses,
-        kind=kind,
         q=q,
         exclude={j.id for j in active},
         limit=limit - len(shown),
@@ -193,8 +172,7 @@ async def list_jobs(
 @router.get("/jobs/{job_id}")
 async def get_job(job_id: str) -> JobDetail:
     job, events = await _load(job_id)
-    fields = {**vars(job), "images": [x.get("path", "") for x in job.images], "events": events}
-    return JobDetail.model_validate(fields, from_attributes=True)
+    return JobDetail.model_validate({**vars(job), "events": events}, from_attributes=True)
 
 
 def _text(text: str) -> TextPart:
@@ -211,33 +189,29 @@ def _ending(job: Job) -> list[Entry]:
 
 @router.get("/jobs/{job_id}/transcript")
 async def get_job_transcript(job_id: str) -> transcripts.TranscriptOut:
-    """The job as a conversation: omp's messages for agent jobs (live while it runs), the script, the bot tools its
-    code called and its output for command jobs."""
+    """The job as a conversation: the script, the bot tools its code called and its output. An archived agent job: what
+    the agent did, or its event log when that was not kept yet."""
     job, events = await _load(job_id)
-    started = _ts(job.created_at)
-    if job.kind == "command":
-        output = Entry(
-            kind="tool",
-            at=_ts(job.ended_at) if job.ended_at is not None else None,
-            call_id="script",
-            name="bash",
-            outcome="ok" if job.status == "succeeded" else "cancelled" if job.status == "cancelled" else "error",
-            duration_ms=int((job.ended_at - job.created_at) * 1000) if job.ended_at is not None else None,
-            parts=[_text(job.result)] if job.result else [],
+    asked = Entry(kind="user", at=_ts(job.created_at), parts=[_text(job.spec)])
+    row = await store.for_job(job_id)
+    if job.kind == "agent":
+        log = [Entry(kind="event", at=_ts(e.at), level="info", text=e.text) for e in events]
+        return await transcripts.build(row, events=_ending(job), fallback=[asked, *log])
+    items = [asked, *(Entry.model_validate(e) for e in (row.entries if row is not None else []))]
+    if job.ended_at is not None:
+        items.append(
+            Entry(
+                kind="tool",
+                at=_ts(job.ended_at),
+                call_id="script",
+                name="bash",
+                outcome="ok" if job.status == "succeeded" else "cancelled" if job.status == "cancelled" else "error",
+                duration_ms=int((job.ended_at - job.created_at) * 1000),
+                parts=[_text(job.result)] if job.result else [],
+            )
         )
-        row = await store.for_job(job_id)  # a command job's transcript holds only its tool bridge calls
-        bridged = [Entry.model_validate(e) for e in row.entries] if row is not None else []
-        items = [Entry(kind="user", at=started, parts=[_text(job.spec)]), *bridged]
-        if not job.running:
-            items.append(output)
-        return transcripts.TranscriptOut(
-            available=True, source="command", content="full", live=job.running, entries=items + _ending(job)
-        )
-    fallback = [Entry(kind="user", at=started, parts=[_text(job.spec)])] + [
-        Entry(kind="event", at=_ts(e.at), level="info", text=e.text) for e in events
-    ]
-    return await transcripts.build(
-        await store.for_job(job_id), events=_ending(job), fallback=fallback, live=job.running
+    return transcripts.TranscriptOut(
+        available=True, source="command", content="full", live=job.running, entries=items + _ending(job)
     )
 
 

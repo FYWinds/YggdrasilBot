@@ -270,25 +270,8 @@ class ToolSettings(BaseModel):
     sandbox_tool_calls_limit: int = Field(
         default=60, ge=1, le=400, description="有工作区工具的请求的工具调用次数上限（取代 tool_calls_limit）"
     )
-    sandbox_max_jobs: int = Field(
-        default=2, ge=0, le=10, description="每群同时运行的后台任务上限（其中后台大任务最多 1 个）；0 关闭后台任务"
-    )
+    sandbox_max_jobs: int = Field(default=2, ge=0, le=10, description="每群同时运行的后台任务上限；0 关闭后台任务")
     sandbox_job_command_min: int = Field(default=30, ge=1, le=600, description="后台命令最长运行时间（分钟）")
-    sandbox_delegate: bool = Field(
-        default=True, description="后台大任务（delegate）开关；关掉后仍有工作区和后台命令，只是不能委托给编程 agent"
-    )
-    sandbox_job_agent_min: int = Field(
-        default=10,
-        ge=1,
-        le=240,
-        description="后台大任务（delegate）最长运行时间（分钟）；到时让它停下并总结已完成的部分",
-    )
-    sandbox_job_max_input_tokens: int = Field(
-        default=3_000_000, ge=10_000, description="每个后台大任务经中转最多消耗的输入 token"
-    )
-    sandbox_job_max_output_tokens: int = Field(
-        default=100_000, ge=1_000, description="每个后台大任务经中转最多消耗的输出 token"
-    )
     bridge_run_limit: int = Field(
         default=30,
         ge=0,
@@ -300,8 +283,7 @@ class ToolSettings(BaseModel):
         default=120,
         ge=0,
         le=2000,
-        description="每个后台任务（后台命令和后台大任务）通过 ygg 调用 bot 工具、取聊天里的图片和文件"
-        "最多多少次（0 关闭）",
+        description="每个后台任务通过 ygg 调用 bot 工具、取聊天里的图片和文件最多多少次（0 关闭）",
     )
 
     @model_validator(mode="after")

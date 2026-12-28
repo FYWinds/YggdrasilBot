@@ -1,6 +1,5 @@
 """Pictures in replies go by reference: render_* and show() only make img#N handles, and the forward carries the
-handles the reply's sections name, moderated, each right after its section. A finished job's pictures are still
-attached whatever the reply names."""
+handles the reply's sections name, moderated, each right after its section."""
 
 import base64
 import io
@@ -12,12 +11,10 @@ import pytest
 from PIL import Image
 from pydantic_ai import ModelRetry
 from pydantic_ai.messages import ModelRequest, RetryPromptPart, ToolCallPart
-from pydantic_ai.workspaces import WorkspaceError
 
 from tests.support.agent import run_ctx
 from tests.support.files import color_of, colors, png
 from tests.support.groups import fresh_group
-from tests.support.jobs import job
 from tests.support.qq import FakeQQ
 from tests.support.routes import Routes
 from tests.support.run import Script, quiet_ports, resolved_model
@@ -35,7 +32,6 @@ from yggdrasil.runs.agent.tools import tools_for
 from yggdrasil.runs.agent.tools.attachments import view_image
 from yggdrasil.runs.agent.tools.images import check_reply_images
 from yggdrasil.runs.execution.runner import RunExecutor
-from yggdrasil.runs.pipeline import report
 from yggdrasil.runs.pipeline.reply import run_reply
 
 pytestmark = pytest.mark.usefixtures("kept_pictures")
@@ -82,7 +78,7 @@ class Run:
             self.qq, handler, settings, GROUP, user_id=ALICE, trigger_message_id=7, ports=quiet_ports()
         )
 
-    async def go(self, handles: Handles | None = None, *, deps: Deps | None = None) -> str:
+    async def go(self, handles: Handles | None = None) -> str:
         return await run_reply(
             self.exec,
             model=resolved_model(self.script),
@@ -90,12 +86,9 @@ class Run:
             capabilities=[],
             instructions="",
             prompt="画图",
-            deps=deps or self.deps(handles),
+            deps=Deps(self.qq, GROUP, ALICE, self.settings, handles or Handles(), "chat", self_id=SELF),
             mod_text="画图",
         )
-
-    def deps(self, handles: Handles | None = None) -> Deps:
-        return Deps(self.qq, GROUP, ALICE, self.settings, handles or Handles(), "chat", self_id=SELF)
 
     def nodes(self) -> list[str]:
         """The sent forward's nodes: text as is, a picture as "<caption>:<color>" (pictures are one-color PNGs)."""
@@ -305,30 +298,3 @@ async def test_a_tall_screenshot_goes_out_at_its_own_size_and_is_moderated_at_th
     with Image.open(io.BytesIO(sent)) as img:
         assert (img.format, img.size, caption) == ("WEBP", (400, 2400), "长截图")
     assert moderated == [(261, 1568)]
-
-
-async def test_a_finished_jobs_pictures_are_attached_after_the_sections(monkeypatch: pytest.MonkeyPatch) -> None:
-    class Workspace:
-        async def read_bytes(self, path: str) -> bytes:
-            if path == "/workspace/lost.png":
-                raise WorkspaceError("sandboxd went away")  # what the backend raises when the transfer breaks
-            return {"/workspace/shot.png": png("blue")}[path]
-
-        async def aclose(self) -> None:
-            return None
-
-    class Manager:
-        configured = True
-
-        async def backend_for(self, _group_id: int, _name: str) -> tuple[Workspace, str]:
-            return Workspace(), "c"
-
-    monkeypatch.setattr(report, "manager", Manager)
-    pictures = [{"path": "/workspace/lost.png"}, {"path": "/workspace/shot.png", "caption": "效果"}]
-    finished = job(GROUP, status="succeeded", images=pictures)
-    run = Run(_answer(("做好了", [])))
-    deps = run.deps()
-    notes = await report.attach_job_images(finished, deps)
-    assert notes == ["/workspace/lost.png 读不出来（sandboxd went away）"]  # one lost picture, not the whole report
-    assert await run.go(deps=deps) == "ok"
-    assert run.nodes()[:2] == ["做好了", "效果:blue"]

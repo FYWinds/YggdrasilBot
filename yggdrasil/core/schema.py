@@ -76,13 +76,12 @@ class BotReply(BaseModel):
     def full_text(self) -> str:
         return "\n\n".join(s.content for s in self.sections if s.content.strip())
 
-    def plain_excess(self, attached: int = 0) -> str | None:
-        """What makes this reply too big for one ordinary message (mode=plain), or None. ``attached``: pictures the
-        run attaches anyway."""
+    def plain_excess(self) -> str | None:
+        """What makes this reply too big for one ordinary message (mode=plain), or None."""
         size = len(self.full_text().strip())
         if size > PLAIN_MAX_CHARS:
             return f"正文 {size} 字，超过 {PLAIN_MAX_CHARS} 字"
-        pictures = sum(len(s.images) for s in self.sections) + attached
+        pictures = sum(len(s.images) for s in self.sections)
         if pictures > PLAIN_MAX_IMAGES:
             return f"图有 {pictures} 张，超过 {PLAIN_MAX_IMAGES} 张"
         return None

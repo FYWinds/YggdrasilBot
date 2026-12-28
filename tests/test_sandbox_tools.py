@@ -343,7 +343,6 @@ async def test_py_applies_effects_keeps_the_kernel_and_returns_images(monkeypatc
     assert "show 失败：读取失败" in text
     assert "show 失败：这个文件不是能发的图片" in text
     assert "另有 2 张图没有返回" in text
-    assert ctx.deps.images == []  # shown, not attached: the reply sends it only by naming img#1
     reply = BotReply(mode="forward", sections=[Section(content="效果如图", images=["img#1"])])
     assert colors(await reply_images(ctx.deps, reply)) == {"img#1": ("blue", "蓝图")}
     content = list(cast(Any, result.content))

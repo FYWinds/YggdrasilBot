@@ -72,7 +72,6 @@ async def search(
     *,
     group_id: int | None = None,
     statuses: Collection[str] | None = None,
-    kind: str | None = None,
     q: str | None = None,
     exclude: Collection[str] = (),
     limit: int,
@@ -84,8 +83,6 @@ async def search(
         cond.append(SandboxJob.group_id == group_id)
     if statuses is not None:
         cond.append(SandboxJob.status.in_(list(statuses)))
-    if kind is not None:
-        cond.append(SandboxJob.kind == kind)
     if exclude:
         cond.append(SandboxJob.id.not_in(list(exclude)))
     if q:

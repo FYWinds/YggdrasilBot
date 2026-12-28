@@ -162,7 +162,7 @@ class SandboxJob(Base):
     id: Mapped[str] = mapped_column(Text, primary_key=True)
     group_id: Mapped[int]
     user_id: Mapped[int]
-    kind: Mapped[str] = mapped_column(Text)  # command | agent
+    kind: Mapped[str] = mapped_column(Text)  # command | agent (until 2026-12)
     workspace: Mapped[str] = mapped_column(Text)
     title: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(Text)  # succeeded | failed | timeout | cancelled
@@ -175,7 +175,7 @@ class SandboxJob(Base):
 
 class Transcript(Base):
     """The whole conversation of one agent run, for the console (``yggdrasil.domain.transcript``): an invocation's
-    pydantic-ai run, or a background job (omp messages as they arrive, or a command job's script and output).
+    pydantic-ai run, or the bot tools a background job's code called.
 
     ``entries`` is the normalized conversation (``transcript.schema.Entry`` dicts, oldest first); ``context`` holds
     what the entries point at: QQ message snapshots by id, group cards by QQ number. ``content`` is ``full`` or
@@ -186,7 +186,7 @@ class Transcript(Base):
     id: Mapped[int] = mapped_column(Identity(), primary_key=True)
     invocation_id: Mapped[UUID | None] = mapped_column(ForeignKey("invocations.id", ondelete="CASCADE"), unique=True)
     job_id: Mapped[str | None] = mapped_column(Text, unique=True)
-    source: Mapped[str] = mapped_column(Text)  # pydantic-ai | omp
+    source: Mapped[str] = mapped_column(Text)  # pydantic-ai | command | omp (agent jobs, until 2026-12)
     content: Mapped[str] = mapped_column(Text)  # full | metadata
     entries: Mapped[list[Any]] = mapped_column(default=list)
     context: Mapped[dict[str, Any]] = mapped_column(default=dict)

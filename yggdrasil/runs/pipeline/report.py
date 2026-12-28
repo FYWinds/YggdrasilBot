@@ -4,15 +4,13 @@ from functools import partial
 from uuid import UUID
 
 from pydantic_ai import Tool
-from pydantic_ai.workspaces import WorkspaceError
 
-from yggdrasil.core.errors import ToolError
 from yggdrasil.core.log import LOGGER
 from yggdrasil.core.runtime import snapshot
 from yggdrasil.core.settings import Settings
 from yggdrasil.domain.chat.people import member_label
 from yggdrasil.domain.delivery.send import send_text
-from yggdrasil.domain.jobs.model import KIND_TEXT, STATUS_TEXT, Job, ReportDeferred, fmt_duration
+from yggdrasil.domain.jobs.model import STATUS_TEXT, Job, ReportDeferred, fmt_duration
 from yggdrasil.llm.registry import TaskNotConfigured, pins
 from yggdrasil.qq import client as qq_client
 from yggdrasil.qq.client import QQ
@@ -22,14 +20,13 @@ from yggdrasil.runs.agent.deps import Deps, Handles
 from yggdrasil.runs.agent.skills import skills_for
 from yggdrasil.runs.agent.tools import sandbox as sandbox_tools
 from yggdrasil.runs.agent.tools import tools_for
-from yggdrasil.runs.agent.tools.images import MAX_IMAGES, attach_image
 from yggdrasil.runs.agent.tools.jobs import JOB_CONTROL_TOOLS, jobs
 from yggdrasil.runs.execution import ratelimit, tokens
 from yggdrasil.runs.execution.runner import RunExecutor, RunPorts
 from yggdrasil.runs.pipeline import plan
 from yggdrasil.runs.pipeline.prompt import instructions, workspace_rules
 from yggdrasil.runs.pipeline.reply import notify_refusal, run_reply
-from yggdrasil.sandbox import SandboxError, manager
+from yggdrasil.sandbox import manager
 
 _RESULT_CHARS = 12000
 
@@ -47,8 +44,7 @@ async def run_report(job: Job) -> str | None:
     settings = snap.settings(job.group_id)
     if await tokens.exhausted(job.group_id, settings.ratelimit):
         # No model call past the group's daily budget: a plain notice still closes the loop.
-        await _say(qq, job, f"{_headline(job)}（今天的用量已到上限，不再生成详细说明）。" + _links(job))
-        await tokens.add(job.group_id, job.usage.get("input_tokens", 0) + job.usage.get("output_tokens", 0))
+        await _say(qq, job, f"{_headline(job)}（今天的用量已到上限，不再生成详细说明）。")
         return None
     async with ratelimit.slot(job.group_id, job.user_id, settings.ratelimit) as granted:
         if not granted:
@@ -59,10 +55,6 @@ async def run_report(job: Job) -> str | None:
 
 def _headline(job: Job) -> str:
     return f"后台任务「{job.title}」{STATUS_TEXT[job.status]}"
-
-
-def _links(job: Job) -> str:
-    return "".join(f"\n{link.get('url')}" for link in job.links)
 
 
 async def _say(qq: QQ, job: Job, text: str) -> None:
@@ -86,12 +78,6 @@ async def write_report(qq: QQ, job: Job, settings: Settings, *, ports: RunPorts 
         record_handler="report",
         ports=ports or RunPorts(react=_no_reaction),
     )
-    if job.usage:  # what the job's agent spent through the relay is billed and shown with the report
-        meta = executor.meta
-        meta.models.append(f"relay/{job.model}")
-        meta.tokens_in += job.usage.get("input_tokens", 0)
-        meta.tokens_out += job.usage.get("output_tokens", 0)
-        meta.tokens_cached += job.usage.get("cached_tokens", 0)
     await executor.run(
         partial(_run, executor, job),
         on_error=partial(notify_refusal, executor),
@@ -143,8 +129,7 @@ async def _run(executor: RunExecutor, job: Job) -> str:
         sandbox=executor.sandbox,
         workspace_rules=workspace_rules(cfg, s.tools + suite.names) if s.sandbox else "",
     )
-    image_notes = await attach_job_images(job, deps)
-    asked = build_prompt(job, requester=await member_label(group_id, job.user_id), image_notes=image_notes)
+    asked = build_prompt(job, requester=await member_label(group_id, job.user_id))
     return await run_reply(
         executor,
         model=model,
@@ -168,37 +153,11 @@ async def _run(executor: RunExecutor, job: Job) -> str:
     )
 
 
-async def attach_job_images(job: Job, deps: Deps) -> list[str]:
-    """Moderate and attach the images the job showed; returns notes about the ones that were dropped."""
-    if not job.images:
-        return []
-    notes: list[str] = []
-    found = await manager().backend_for(job.group_id, job.workspace) if manager().configured else None
-    if found is None or found[1] != job.claim:
-        if found is not None:
-            await found[0].aclose()
-        return ["任务给出的图片随工作区一起没了，发不出来。"]
-    backend = found[0]
-    try:
-        for item in job.images[:MAX_IMAGES]:
-            path, caption = item.get("path", ""), item.get("caption", "")
-            try:
-                await attach_image(deps, await backend.read_bytes(path), caption)
-            except ToolError as e:
-                notes.append(f"{path}：{e}")
-            except (OSError, SandboxError, WorkspaceError) as e:
-                notes.append(f"{path} 读不出来（{e}）")
-    finally:
-        await backend.aclose()
-    return notes
-
-
-def build_prompt(job: Job, *, requester: str, image_notes: list[str]) -> Blocks:
+def build_prompt(job: Job, *, requester: str) -> Blocks:
     """The report's user prompt: the job and its outcome as data blocks."""
     took = fmt_duration((job.ended_at or job.created_at) - job.created_at)
     facts = [
         f"编号：{job.id}",
-        f"类型：{KIND_TEXT[job.kind]}",
         f"标题：{job.title}",
         f"状态：{STATUS_TEXT[job.status]}（用时 {took}）",
         f"请求者：{requester}",
@@ -206,11 +165,6 @@ def build_prompt(job: Job, *, requester: str, image_notes: list[str]) -> Blocks:
     ]
     if job.error:
         facts.append(f"说明：{job.error}")
-    if job.usage:
-        facts.append(
-            f"模型用量：{job.usage.get('requests', 0)} 次请求，输入 {job.usage.get('input_tokens', 0)} token，"
-            f"输出 {job.usage.get('output_tokens', 0)} token"
-        )
     blocks = Blocks()
     blocks.add("原始请求", job.request_text or "（无）")
     blocks.add("后台任务", "\n".join(facts))
@@ -218,18 +172,10 @@ def build_prompt(job: Job, *, requester: str, image_notes: list[str]) -> Blocks:
     result = job.result or "（没有输出）"
     if len(result) > _RESULT_CHARS:
         result = result[:_RESULT_CHARS] + "\n…（后面省略）"
-    blocks.add("任务结果" if job.kind == "command" else "任务的最终回答", result)
-    if job.links:
-        blocks.add("公开链接", "\n".join(f"{x.get('url')}（端口 {x.get('port')}）" for x in job.links))
-    attached = len(job.images) - len(image_notes) if job.images else 0
-    if attached > 0:
-        blocks.note(f"任务给出的 {attached} 张图已经附在这次回复的合并转发里，正文不用再描述图里的内容。")
-    for note in image_notes:
-        blocks.note(note)
+    blocks.add("任务结果", result)
     blocks.note(
         "这是之前接下的后台任务的回报，不是新的请求：用 mode=forward 把结果告诉请求者，"
         "说清做成了什么、在哪里（路径、链接）、没完成什么；失败、超时或取消时说明原因和下一步建议。"
     )
-    if job.kind == "command":
-        blocks.note(f"完整输出在工作区「{job.workspace}」的 {job.dir}/out，需要细看时可以读它。")
+    blocks.note(f"完整输出在工作区「{job.workspace}」的 {job.dir}/out，需要细看时可以读它。")
     return blocks

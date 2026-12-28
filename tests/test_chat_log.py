@@ -16,12 +16,10 @@ from yggdrasil.core.runtime import Snapshot
 from yggdrasil.domain.memory import chat_log
 from yggdrasil.domain.memory.common import LOCAL_TZ
 from yggdrasil.domain.memory.privacy import set_opt_out
-from yggdrasil.llm import relay
-from yggdrasil.llm.relay.grants import ToolScope
-from yggdrasil.llm.relay.server import Relay
 from yggdrasil.qq import client as qq_client
 from yggdrasil.qq.segments import text as text_seg
 from yggdrasil.runs.agent import bridge_http
+from yggdrasil.sandbox import grants
 
 GROUP, OTHER = 10001, 10002
 
@@ -32,18 +30,17 @@ async def client(
 ) -> AsyncIterator[httpx.AsyncClient]:
     snapshot()
     monkeypatch.setattr(qq_client, "connected", FakeQQ)
-    async with httpx.AsyncClient() as http:
-        transport = httpx.ASGITransport(app=Relay(http).app(bridge_http.ROUTES))
-        async with httpx.AsyncClient(transport=transport, base_url="http://relay.test") as c:
-            yield c
+    transport = httpx.ASGITransport(app=bridge_http.APP)
+    async with httpx.AsyncClient(transport=transport, base_url="http://bridge.test") as c:
+        yield c
 
 
 async def _chat(client: httpx.AsyncClient, ref: str, *tools: str) -> httpx.Response:
-    token = await relay.issue_token(
+    token = await grants.issue_token(
         group_id=GROUP,
         job_id="job1",
         ttl_s=600,
-        scope=ToolScope(tools or ("search_history",), 20002, "inv-1", 30),
+        scope=grants.ToolScope(tools or ("search_history",), 20002, "inv-1", 30),
     )
     return await client.post("/v1/media", headers={"Authorization": f"Bearer {token}"}, json={"ref": ref})
 

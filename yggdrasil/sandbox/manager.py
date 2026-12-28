@@ -888,9 +888,9 @@ class Session:
             raise SandboxError(f"工作区「{name}」刚被回收了。\n{await self.listing()}")
         return Opened(info=info, created=new, evicted=tuple(evicted), left=left, updated=updated)
 
-    async def summary(self, opened: Opened, *, files: bool = True) -> str:
+    async def summary(self, opened: Opened) -> str:
         """What ``open`` did, for the model: the switch, evictions (their links die with them), and the selected
-        workspace's state, plus (``files``) its file listing and the head of NOTES.md."""
+        workspace's state, its file listing and the head of NOTES.md."""
         w = opened.info
         lines: list[str] = []
         if opened.left:
@@ -914,7 +914,7 @@ class Session:
             f"已选中工作区「{w.name}」{updated}；之后的 sh、py 等都在这个工作区里。",
             await self._mgr.status(w, current=w.name),
         ]
-        if files and (described := await self._mgr.describe(self._group_id, w.name)):
+        if described := await self._mgr.describe(self._group_id, w.name):
             lines.append(described)
         return "\n".join(lines)
 

@@ -37,10 +37,9 @@ async def check_plain(executor: RunExecutor, ctx: RunContext[Deps], reply: BotRe
         return reply
     if executor.record_handler != "chat":
         raise ModelRetry("这里不能用 mode=plain，用 forward")
-    attached = len(ctx.deps.images)
-    if not reply.full_text().strip() and not attached and not any(s.images for s in reply.sections):
+    if not reply.full_text().strip() and not any(s.images for s in reply.sections):
         raise ModelRetry("mode=plain 要有一句话或一张图；不想回复就用 silent")
-    if excess := reply.plain_excess(attached):
+    if excess := reply.plain_excess():
         executor.recorder.remarks.append((time.time(), f"mode=plain 的{excess}：改用合并转发发出"))
         return reply.model_copy(update={"mode": "forward"})
     return reply
@@ -230,7 +229,6 @@ async def deliver_reply(executor: RunExecutor, deps: Deps, reply: BotReply) -> i
     if reply.mode == "plain":
         text = strip_markdown(reply.full_text())
         pictures = [images[k][0] for s in reply.sections for k in s.images if k in images]
-        pictures += [p for p, _ in deps.images]
         if not text and not pictures:
             LOGGER.warning("plain answer has nothing left to send")
             return None
@@ -251,5 +249,4 @@ async def deliver_reply(executor: RunExecutor, deps: Deps, reply: BotReply) -> i
         meta_text=executor.meta.render(list(cfg.metadata_fields)) if cfg.metadata_node else None,
         cfg=cfg,
         images=images,
-        attached=deps.images,
     )

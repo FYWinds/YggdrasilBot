@@ -1,12 +1,12 @@
 """Replies as merged forwards: Markdown stripping and splitting, the nodes (sections with the pictures they embed,
-attached pictures, sources, metadata), the send, and recovering a forward QQ didn't confirm from the group's history;
+sources, metadata), the send, and recovering a forward QQ didn't confirm from the group's history;
 one QQ rejects is tried again, then without its pictures, and only then goes out once as plain text."""
 
 import asyncio
 import base64
 import re
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Literal
 
@@ -93,10 +93,9 @@ def build_nodes(
     self_id: int,
     nickname: str,
     images: Mapping[str, Picture] | None = None,
-    attached: Sequence[Picture] = (),
 ) -> list[Node]:
     """Each section's text, then the pictures its ``Section.images`` name (``images``: what the handles resolved to;
-    one missing there is left out), then the ``attached`` pictures, the sources and the metadata.
+    one missing there is left out), then the sources and the metadata.
 
     Within ``forward_max_nodes`` the pictures keep room for at least one text node (later ones are left out); text
     past the rest is merged into one node, and the pictures it passes follow that node.
@@ -113,7 +112,6 @@ def build_nodes(
     for section in sections:
         items += split_text(strip_markdown(section.content), cfg.node_max_chars)
         items += [images[k] for k in section.images if k in images]
-    items += attached
 
     limit = max(1, cfg.forward_max_nodes - (1 if meta_text else 0) - (1 if reply.sources else 0))
     texts = sum(isinstance(i, str) for i in items)
@@ -318,7 +316,6 @@ async def send_forward(
     meta_text: str | None,
     cfg: InteractionSettings,
     images: Mapping[str, Picture] | None = None,
-    attached: Sequence[Picture] = (),
 ) -> int | None:
     """The reply as a merged forward; returns the QQ id of what was sent.
 
@@ -328,7 +325,7 @@ async def send_forward(
     the send (and carrying no pictures that may still be uploading), or rejected every time, it failed and the answer
     goes out once as plain text instead. None: most likely sent (an unconfirmed private forward, or history that
     can't tell), so it must not be sent again; like ``send_image``.
-    ``images`` and ``attached`` are the pictures, placed as :func:`build_nodes` says.
+    ``images`` are the pictures, placed as :func:`build_nodes` says.
     """
     title = (reply.title or "回复")[:30]  # only for our own message record; never sent as a preview
     target = group_id or user_id
@@ -338,7 +335,7 @@ async def send_forward(
         qq,
         group_id,
         user_id,
-        build_nodes(reply, meta_text, cfg, self_id=me.self_id, nickname=me.nickname, images=images, attached=attached),
+        build_nodes(reply, meta_text, cfg, self_id=me.self_id, nickname=me.nickname, images=images),
     )
     if isinstance(outcome, Sent):
         if group_id is None:

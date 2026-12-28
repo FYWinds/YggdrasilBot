@@ -1,4 +1,4 @@
-"""The normalized conversation format, shared by pydantic-ai runs and omp jobs.
+"""The normalized conversation format of agent runs and background jobs.
 
 A transcript is a list of :class:`Entry` (oldest first). Entries carry content only in ``full`` mode; in ``metadata``
 mode (``privacy.capture_llm_content`` off) texts and arguments are replaced by their size and images keep only

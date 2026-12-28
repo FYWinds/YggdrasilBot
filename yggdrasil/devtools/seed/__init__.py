@@ -6,8 +6,7 @@ Two example groups (10001, 10002) get members, chat covering every QQ segment ty
 curation scores, one archived; a digest; glossary; profiles with active, archived and restored facts), bot events,
 review items, the bot's invocations of every handler and outcome, and background jobs (archived ones and one running
 in Redis). Transcripts come from the real recorder: each invocation is a scripted ``FunctionModel`` run whose prompt
-is built by the real ``build_context`` and whose tools record what they showed the way the real ones do; job
-transcripts go through the real omp message conversion.
+is built by the real ``build_context`` and whose tools record what they showed the way the real ones do.
 
 Everything written is scoped (the two groups, members 20001-20009, ``seed-`` job ids, the seed provider, stickers
 and images), so running it again replaces the previous seed and ``--reset`` only removes it. Uses the usual

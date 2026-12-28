@@ -51,7 +51,6 @@ class Deps:
     self_id: int = 0  # the bot's QQ id; only used to render its own messages/mentions as {bot_name}(你)
     actions: list[str] = field(default_factory=list)  # side effects done by action tools, for mode=done
     spend: Spend = field(default_factory=Spend)  # the executor's: what tools count here is on the run's record
-    images: list[tuple[bytes, str]] = field(default_factory=list)
     sandbox: "Session | None" = None  # this run's workspace session (chat with the sandbox suite only)
     # How to work in the workspace (pipeline.prompt.workspace_rules): the first open_workspace hands it over, then "".
     workspace_rules: str = ""

@@ -18,8 +18,6 @@ TASKS: dict[str, Task] = {
     "translate": Task("链接卡片翻译", ("vision", "tools")),
     "quick_ack": Task("快速响应"),
     "ops": Task("管理操作", ("tools",)),
-    # Agent tasks inside sandboxes (omp via the LLM relay); Anthropic-format providers only.
-    "agent": Task("后台 agent", ("tools",)),
     "vision": Task("看图", ("vision",)),
     # Describes, tags and moderates collected stickers (yggdrasil.domain.stickers.tagging).
     "sticker": Task("表情包打标", ("vision", "tools")),

@@ -1,11 +1,11 @@
 """The tool bridge, bot side: code in a workspace (``sh`` / ``py`` of a chat run, background jobs) calls the bot's
-read-only tools (a live chat run's code also its picture tools) and fetches chat attachments by reference over HTTP on
-the relay's port (:mod:`yggdrasil.runs.agent.bridge_http`).
+read-only tools (a live chat run's code also its picture tools) and fetches chat attachments by reference over HTTP
+(:mod:`yggdrasil.runs.agent.bridge_http`).
 
 Credentials: a chat run gets one token at its first ``sh`` / ``py`` call (``bridge_file``: written as ``bridge.json``
 into the step or cell directory, which the in-sandbox helper turns into ``YGG_BRIDGE_URL`` / ``YGG_BRIDGE_TOKEN``)
 and loses it when the run ends (``close_run``); a background job's token gets its tool scope when the job starts
-(``domain.jobs``). The scope (``relay.grants.ToolScope``) names the tools the group allows (``allowed_tools``), the
+(``domain.jobs``). The scope (``sandbox.grants.ToolScope``) names the tools the group allows (``allowed_tools``), the
 requester and the call limit, counted in Redis.
 
 Context: a call from a run live in this process runs on that run's ``Deps``: handles it registers land in the run's
@@ -48,8 +48,6 @@ from yggdrasil.domain.transcript.capture import take_side_calls, text_part
 from yggdrasil.domain.transcript.notes import TraceNotes
 from yggdrasil.domain.transcript.schema import BridgeCall, Entry
 from yggdrasil.domain.transcript.store import append_job
-from yggdrasil.llm import relay
-from yggdrasil.llm.relay.grants import Grant, ToolScope, count_call
 from yggdrasil.qq import client as qq_client
 from yggdrasil.runs.agent.deps import Deps, Handles
 from yggdrasil.runs.agent.skills import qq as qq_skill
@@ -57,6 +55,8 @@ from yggdrasil.runs.agent.skills import skill_names
 from yggdrasil.runs.agent.tools import ALL_TOOLS
 from yggdrasil.runs.agent.tools.base import resolve_ref
 from yggdrasil.runs.execution.record import Spend
+from yggdrasil.sandbox import grants
+from yggdrasil.sandbox.grants import Grant, ToolScope
 
 QQ_TOOLS = ("member_info", "group_info", "group_files")
 """``qq`` skill tools workspace code may call (when the group has the skill)."""
@@ -111,18 +111,12 @@ def allowed_tools(settings: Settings, group_id: int | None, *, live: bool = Fals
     return tuple(names)
 
 
-def _scope(grant: Grant) -> ToolScope:
-    if grant.scope is None:
-        raise Refused(403, "这个令牌不能调用 bot 的工具")
-    return grant.scope
-
-
 def tool_specs(grant: Grant) -> list[dict[str, Any]]:
     """The tools ``grant`` may call: name, description, JSON schema of the arguments."""
     registry = _registry()
     return [
         {"name": t.name, "description": t.description or "", "parameters": t.function_schema.json_schema}
-        for name in _scope(grant).tools
+        for name in grant.scope.tools
         if (t := registry.get(name)) is not None
     ]
 
@@ -147,9 +141,9 @@ _LIVE: dict[str, Deps] = {}
 
 async def bridge_file(ctx: RunContext[Deps]) -> bytes | None:
     """``bridge.json`` for the ``sh`` / ``py`` call ``ctx`` is about to run: the run's token, issued on first use.
-    None when the run has no bridge (the relay isn't served, ``tools.bridge_run_limit`` is 0, issuing failed)."""
+    None when the run has no bridge (it isn't served, ``tools.bridge_run_limit`` is 0, issuing failed)."""
     deps = ctx.deps
-    url = relay.relay_url()
+    url = grants.bridge_url()
     limit = deps.settings.tools.bridge_run_limit
     if url is None or limit <= 0 or deps.group_id is None:
         return None
@@ -161,7 +155,7 @@ async def bridge_file(ctx: RunContext[Deps]) -> bytes | None:
             tools = allowed_tools(deps.settings, deps.group_id, live=True)
             scope = ToolScope(tools, deps.user_id, deps.invocation_id, limit)
             try:
-                token = await relay.issue_token(
+                token = await grants.issue_token(
                     group_id=deps.group_id,
                     job_id=run.subject,
                     ttl_s=RUN_TTL_S,
@@ -183,7 +177,7 @@ async def close_run(deps: Deps) -> None:
         return
     _LIVE.pop(run.subject, None)
     try:
-        await relay.revoke_token(run.subject)
+        await grants.revoke_token(run.subject)
     except Exception:
         LOGGER.exception("revoking the tool bridge token of {} failed", run.subject)
 
@@ -248,7 +242,7 @@ class _Target:
     job: Job | None  # the job whose transcript records the call (no live run)
 
 
-async def _target(grant: Grant, scope: ToolScope) -> _Target:
+async def _target(grant: Grant) -> _Target:
     live = _LIVE.get(grant.job_id)
     if live is not None and live.bridge is not None and live.bridge.ctx is not None:
         return _Target(grant, live, live.bridge.ctx, None)
@@ -269,25 +263,25 @@ async def _target(grant: Grant, scope: ToolScope) -> _Target:
     deps = Deps(
         qq,
         grant.group_id,
-        scope.user_id,
+        grant.scope.user_id,
         settings,
         state.handles,
         "chat",
         self_id=qq.self_id,
         trigger_message_id=job.trigger_message_id if job is not None else None,
-        invocation_id=scope.invocation_id,
+        invocation_id=grant.scope.invocation_id,
         request_text=job.request_text if job is not None else "",
         notes=TraceNotes(full=settings.privacy.capture_llm_content),
     )
     return _Target(grant, deps, None, job)
 
 
-async def _admit(grant: Grant, scope: ToolScope, *, live_only: bool = False) -> _Target:
-    target = await _target(grant, scope)
+async def _admit(grant: Grant, *, live_only: bool = False) -> _Target:
+    target = await _target(grant)
     if live_only and target.parent is None:
         raise Refused(409, "这个工具只能在当前请求的 sh / py 里调用")
-    if not await count_call(grant):
-        raise Refused(429, f"调用次数用完了：这个令牌最多调用 {scope.limit} 次（工具和取文件合计）")
+    if not await grants.count_call(grant):
+        raise Refused(429, f"调用次数用完了：这个令牌最多调用 {grant.scope.limit} 次（工具和取文件合计）")
     return target
 
 
@@ -349,8 +343,7 @@ async def _record(
         notes.bridged(target.parent.tool_call_id or "", call)
     elif target.job is not None:
         entry = Entry(kind="event", at=at, level="info", text=f"代码调用了 {name}", bridge=[call])
-        source = "omp" if target.job.kind == "agent" else "command"
-        await append_job(target.job.id, [entry], notes.blobs, full=notes.full, source=source)
+        await append_job(target.job.id, [entry], notes.blobs, full=notes.full)
 
 
 # --- calls ------------------------------------------------------------------------------------------------------------
@@ -366,19 +359,19 @@ def _text(result: object) -> str:
 async def call_tool(grant: Grant, name: str, args: object) -> str:
     """Call tool ``name`` with ``args`` (the JSON object the code sent) for ``grant``; the result text. Tool failures
     are text, as the model sees them; refusals raise ``Refused``."""
-    scope = _scope(grant)
+    allowed = grant.scope.tools
     tool = _registry().get(name)
-    if tool is None or name not in scope.tools:
+    if tool is None or name not in allowed:
         # The model guesses names (render_markdown, ...): tell the code what it can call, so one retry is enough.
         why = "没有这个工具" if tool is None else "本群没有开放这个工具"
-        raise Refused(404 if tool is None else 403, f"{why}：{name}。代码里能调用的工具：{'、'.join(scope.tools)}")
+        raise Refused(404 if tool is None else 403, f"{why}：{name}。代码里能调用的工具：{'、'.join(allowed)}")
     if not isinstance(args, dict):
         raise Refused(422, "参数要是一个 JSON 对象")
     try:
         valid = tool.function_schema.validator.validate_python(args)
     except ValidationError as e:
         raise Refused(422, RetryPromptPart.from_error(e, tool_name=name).model_response()) from e
-    target = await _admit(grant, scope, live_only=name in PICTURE_TOOLS)
+    target = await _admit(grant, live_only=name in PICTURE_TOOLS)
 
     async def body(ctx: RunContext[Deps]) -> tuple[str, str]:
         text = _text(await tool.function_schema.call(valid, ctx))
@@ -393,24 +386,23 @@ async def call_tool(grant: Grant, name: str, args: object) -> str:
 async def fetch_media(grant: Grant, ref: object) -> Media:
     """The bytes behind ``ref`` for ``grant``: an image or file (``img#N``, ``file#N``, ``#<message id>[/k]``) or the
     group's chat (``CHAT_LOG``)."""
-    scope = _scope(grant)
     if not isinstance(ref, str) or not ref.strip():
         raise Refused(422, "ref 要是 img#N、file#N 或 #消息编号 这样的引用")
     ref = ref.strip()
-    target = await _admit(grant, scope)
+    target = await _admit(grant)
 
     async def body(ctx: RunContext[Deps]) -> tuple[Media, str]:
         kind, _, query = ref.partition("?")
         if kind == CHAT_LOG:
-            return _chat_log(grant, scope, query), f"{chat_log.NAME}（{query or f'最近 {chat_log.DEFAULT_DAYS} 天'}）"
+            return _chat_log(grant, query), f"{chat_log.NAME}（{query or f'最近 {chat_log.DEFAULT_DAYS} 天'}）"
         media, size = await _media(ctx, ref)
         return media, f"{media.name}（{media.content_type}，{size} 字节）"
 
     return await _run(target, MEDIA, {"ref": ref}, body)
 
 
-def _chat_log(grant: Grant, scope: ToolScope, query: str) -> Media:
-    if "search_history" not in scope.tools:
+def _chat_log(grant: Grant, query: str) -> Media:
+    if "search_history" not in grant.scope.tools:
         raise Refused(403, "本群没有开放 search_history，代码也不能读聊天记录")
     try:
         selection = chat_log.parse(query)

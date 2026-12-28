@@ -186,9 +186,7 @@ class LiveWriter:
                 await self._task
 
 
-async def append_job(
-    job_id: str, items: list[Entry], blobs: dict[str, Blob], *, full: bool, source: str = "omp"
-) -> None:
+async def append_job(job_id: str, items: list[Entry], blobs: dict[str, Blob], *, full: bool) -> None:
     """Add entries to a job's transcript, creating it on first use."""
     if not items:
         return
@@ -198,7 +196,7 @@ async def append_job(
         size = len(json.dumps(payload, ensure_ascii=False))
         stmt = pg_insert(Transcript).values(
             job_id=job_id,
-            source=source,
+            source="command",
             content="full" if full else "metadata",
             entries=payload,
             context={"version": VERSION},

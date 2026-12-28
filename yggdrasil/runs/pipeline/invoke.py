@@ -286,7 +286,7 @@ class Invocator:
         cfg = self.settings.tools
         suite, rules = sandbox_tools.Suite(), ""
         if self.exec.sandbox is not None:
-            suite = sandbox_tools.suite(exclude=frozenset() if cfg.sandbox_delegate else frozenset({"delegate"}))
+            suite = sandbox_tools.suite()
             rules = workspace_rules(cfg, s.tools + s.added + suite.names)
         names, sandbox = s.upfront + suite.names, cfg if s.sandbox else None
         if s.session is not None:

@@ -72,9 +72,8 @@ With the optional sandbox, the chat model gets persistent Linux workspaces, one 
 gVisor pod, claimed from a warm pool.
 
 - `sh` runs shell scripts; `py` is a persistent IPython kernel with a scriptable headless Chromium.
-- `background` runs long commands, and `delegate` hands a small multi-step task to an inner coding agent, which works quickly: the bot rewrites the request into a narrow task, and at the time limit (10 minutes by default) the agent is told to stop and summarize what it finished. `delegate` can be switched off on its own (`tools.sandbox_delegate`). Both report back to the group when they finish.
-- Agents inside a workspace reach models through the bot's LLM relay, with a short-lived per-job token and budget instead of a provider key.
-- Code in a workspace can call the chat model's own tools and fetch chat images and files by reference over the same relay port (`tool(...)` / `media(...)` in `py`, `ygg tool` / `ygg media` in shell scripts and background jobs), so one script can batch dozens of searches or page reads. Tokens are per chat run or job, with their own call limit (30 per run, 120 per job by default).
+- `background` runs long commands and reports back to the group when they finish.
+- Code in a workspace can call the chat model's own tools and fetch chat images and files by reference (`tool(...)` / `media(...)` in `py`, `ygg tool` / `ygg media` in shell scripts and background jobs), so one script can batch dozens of searches or page reads. Tokens are per chat run or job, with their own call limit (30 per run, 120 per job by default).
 - That code can also fetch the group's stored chat as a CSV (`media("chat?days=7&user=123")`: a time range, the last 30 days by default, and optionally certain members; recalled messages and members who asked not to be recorded are left out), so questions like "what does everyone keep saying" or "draw a word cloud" are answered by counting instead of from a few search results. It needs `search_history` among the group's tools.
 - Services started in a workspace can be published on a public link, on a domain reserved for untrusted content.
 
@@ -175,7 +174,7 @@ sequenceDiagram
 | Group memory | `search_history`, `get_messages_around`, `recent_chat`, `search_images`, `lookup_glossary`, `get_profile` |
 | Pictures (in chat the skill `draw`, loaded on demand) | `render_markdown`, `render_mermaid`, `render_html`, `generate_image` |
 | Workspaces | `open_workspace`, `sh`, `py`, `sandbox_put`, `reset_workspace` |
-| Background jobs | `background`, `delegate`, `jobs`, `cancel_job` |
+| Background jobs | `background`, `jobs`, `cancel_job` |
 | Actions (in every run) | `recall_message` (only when the speaker may have that message recalled), `record_feedback` (where `tools.feedback` is on) |
 | QQ group (skill `qq`, loaded on demand where `tools.skills` has it) | `member_info`, `group_info` (name, size, announcements, essence messages), `get_avatar`, `group_files`, `upload_file` (workspace file to the group files), `nudge` (pokes the requester), `bot_status` (the bot itself: version, pod, uptime, QQ connection, models, the group's last 24 hours, database and Redis) |
 | Memory (skill `memory`, same) | `list_topics`, `edit_topic`, `set_topic_status` (end, archive, restore), `save_term`, `delete_term`, `list_facts`, `save_fact`, `set_fact_status`, `edit_profile`, `clear_profile`, `set_recording`. A member changes only their own profile; topics, the glossary and other profiles take a superuser |
@@ -315,7 +314,7 @@ uv run python -m yggdrasil.app.admin.dump_openapi > web/openapi.json && (cd web 
 yggdrasil/      each layer imports only from those above it in this list; tests/test_architecture.py checks it
   core/           platform and storage: config, logging, telemetry, db/, runtime settings, prompts/ (Jinja templates)
   qq/             QQ protocol layer: Milky and OneBot v11 backends, message segments and what they say as text
-  llm/            model routes, streaming, balances; relay/ for agents inside workspaces
+  llm/            model routes, streaming, balances
   tools/          web reading and search, documents, rendering client; browser/ is the browser service
   sandbox/        workspaces: sandboxd, Kubernetes claims, records (qq, llm, tools and sandbox do not import each other)
   domain/         what the bot knows and keeps, and how it speaks
@@ -327,7 +326,7 @@ yggdrasil/      each layer imports only from those above it in this list; tests/
     transcript/     what a run said and did, for the console
     delivery/       sending: text, pictures, merged forwards, notices to admins
     moderation/     input filter, guard model, review queue
-    jobs/           background jobs in workspaces, inner agent
+    jobs/           background jobs in workspaces
     triggers/       commands and the rules that start them
     stores/         configuration tables: settings, groups, routes, providers, admins, bans
   runs/           one request from admission to answer

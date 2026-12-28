@@ -80,7 +80,7 @@ async def test_an_answer_that_does_not_go_out_is_recorded_as_what_stopped_it(
         assert qq.called("send_forward") == []
 
 
-async def test_a_job_report_quotes_the_request_first_and_bills_what_the_job_spent(
+async def test_a_job_report_quotes_the_request_first(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def member_label(*_: Any) -> str:
@@ -89,13 +89,10 @@ async def test_a_job_report_quotes_the_request_first_and_bills_what_the_job_spen
     monkeypatch.setattr(report, "member_label", member_label)
     finished = job(
         GROUP,
-        kind="agent",
         user_id=ALICE,
         trigger_message_id=7,
         status="succeeded",
         result="页面在 /workspace/site",
-        model="claude-a",
-        usage={"input_tokens": 1000, "output_tokens": 200, "cached_tokens": 50},
     )
     qq = FakeQQ({"login": Login(SELF, "Yggdrasil"), "send": 40}, self_id=SELF)
     seen, script = Records(), Script(answer(text="做好了"))
@@ -108,7 +105,4 @@ async def test_a_job_report_quotes_the_request_first_and_bills_what_the_job_spen
     assert (quote["type"], quote["data"]["message_id"]) == ("reply", 7)
     assert "后台任务「网页」" in headline["data"]["text"]
     assert [status for status, _ in seen.finished] == ["ok"]
-    assert "relay/claude-a" in seen.meta.models
-    own = seen.meta.tokens_in + seen.meta.tokens_out - 1200
-    assert own > 0
-    assert seen.billed == [1200 + own]
+    assert seen.billed == [seen.meta.tokens_in + seen.meta.tokens_out]

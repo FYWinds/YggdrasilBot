@@ -1,5 +1,5 @@
-"""``SandboxdWorkspace.exec(once=True)``: commands that must not run twice (``sh`` / ``py`` runs, job starts, writes
-into omp's stdin) are retried only while the connection is not established, never after they were sent."""
+"""``SandboxdWorkspace.exec(once=True)``: commands that must not run twice (``sh`` / ``py`` runs, job starts) are
+retried only while the connection is not established, never after they were sent."""
 
 from typing import Any, cast
 
@@ -47,7 +47,7 @@ async def test_once_waits_for_the_connection_and_never_sends_while_down() -> Non
     channel = FakeChannel(ready=False)
     ws = workspace(stub, channel)
     with pytest.raises(SandboxToolError, match="连不上"):
-        await ws.exec(["/opt/ygg/ygg", "rpc", "send", "/d", "--json", "{}"], once=True)
+        await ws.exec(["/opt/ygg/ygg", "sh", "start", "/d"], once=True)
     assert stub.calls == []
     assert channel.waits == 3  # retried while not even connected
 
