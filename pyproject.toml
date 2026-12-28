@@ -19,6 +19,7 @@ authors = [{ name = "FYWinds", email = "i@windis.cn" }]
 dependencies = [
     "alembic>=1.20.0",
     "asyncpg>=0.32.0",
+    "av>=19.1.0",
     "cryptography>=50.0.2",
     "curl-cffi>=0.16.3",
     "grpcio>=1.84.0",

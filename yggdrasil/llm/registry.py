@@ -37,6 +37,8 @@ from yggdrasil.runtime import ProviderInfo, Route, Snapshot, snapshot
 TASKS = (
     "chat",
     "tldr",
+    # Translates X posts for the cards of the xcard command.
+    "translate",
     "quick_ack",
     "ops",
     # Agent tasks inside sandboxes (omp via the LLM relay); Anthropic-format providers only.
@@ -67,7 +69,17 @@ TASK_NEEDS: dict[str, tuple[str, ...]] = {
     "sticker": ("vision", "tools"),
     "image": ("image_output",),
     **dict.fromkeys(
-        ("chat", "tldr", "ops", "agent", "memory_topic", "memory_glossary", "memory_profile", "memory_digest"),
+        (
+            "chat",
+            "tldr",
+            "translate",
+            "ops",
+            "agent",
+            "memory_topic",
+            "memory_glossary",
+            "memory_profile",
+            "memory_digest",
+        ),
         ("tools",),
     ),
 }

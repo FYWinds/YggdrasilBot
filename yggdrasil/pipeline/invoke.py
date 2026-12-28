@@ -2,6 +2,7 @@
 read the context, set the agent up, then hand over to ``pipeline.reply``."""
 
 import contextlib
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -52,9 +53,31 @@ async def run(qq: QQ, incoming: Incoming, resolved: Resolved, handler: Handler, 
     group_id = incoming.group_id
     settings = snap.settings(group_id)
     role = speaker_role(incoming, snap.superusers)
-    superuser = role == "superuser"
-    user_id, message_id = incoming.user_id, incoming.message_id
-    repeat = None if superuser else repeats.key(incoming, resolved, handler, request_text)
+
+    async def start(watch: recalls.Watch) -> str:
+        return await Invocator(
+            qq, incoming, resolved, handler, request_text, settings, group_id, role, watch=watch
+        ).run()
+
+    repeat = repeats.key(incoming, resolved, handler, request_text)
+    await admitted(qq, incoming, handler, settings, start, superuser=role == "superuser", repeat=repeat)
+
+
+async def admitted(
+    qq: QQ,
+    incoming: Incoming,
+    handler: str,
+    settings: Settings,
+    start: Callable[[recalls.Watch], Awaitable[str]],
+    *,
+    superuser: bool,
+    repeat: str | None,
+) -> None:
+    """``start`` a run (it returns the run's status) once the limits let it: not a repeat of one just answered
+    (``repeat``, a key of ``pipeline.repeats``), within the rate limits, in a free slot, not recalled meanwhile."""
+    group_id, user_id, message_id = incoming.group_id, incoming.user_id, incoming.message_id
+    if superuser:
+        repeat = None
     if repeat is not None and not await repeats.first(repeat, settings.ratelimit.repeat_window_s):
         LOGGER.info("repeated {} request ignored user={} group={}", handler, user_id, group_id)
         INVOCATIONS.add(1, {"handler": handler, "outcome": "repeat"})
@@ -78,9 +101,7 @@ async def run(qq: QQ, incoming: Incoming, resolved: Resolved, handler: Handler, 
                     LOGGER.info("{} request recalled while queued user={} group={}", handler, user_id, group_id)
                     INVOCATIONS.add(1, {"handler": handler, "outcome": "cancelled"})
                     return
-                inv = Invocator(qq, incoming, resolved, handler, request_text, settings, group_id, role, watch=watch)
-                status = await inv.run()
-                answered = status not in ("failed", "cancelled")
+                answered = await start(watch) not in ("failed", "cancelled")
     finally:
         if repeat is not None and not answered:
             # Nothing came of it (rate limited, queue full, failed, recalled): asking again must work.

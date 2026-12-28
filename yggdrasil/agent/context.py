@@ -14,7 +14,7 @@ from yggdrasil.core.log import LOGGER
 from yggdrasil.db.models import Message
 from yggdrasil.db.session import get_session
 from yggdrasil.delivery import private
-from yggdrasil.ingest.normalize import URL_RE, normalize
+from yggdrasil.ingest.normalize import URL_RE, card_text, normalize
 from yggdrasil.ingest.writer import WRITER
 from yggdrasil.people import People, resolve
 from yggdrasil.prompts import render
@@ -158,7 +158,7 @@ async def quoted_message(incoming: Incoming, self_id: int) -> TargetMessage | No
         qq_message_id=r.message_id,
         user_id=r.sender.user_id,
         sender_name=r.sender.name.strip(),
-        text=normalize(segs).text,
+        text="\n".join(filter(None, (normalize(segs).text, card_text(segs)))),
         segments=segs,
         is_self=is_self,
         sent_at=datetime.fromtimestamp(r.time).astimezone(),
@@ -374,7 +374,9 @@ async def build_context(
     request_text = people.mentions(request_text)
 
     # The messages the request is about register first: their handles are focus (attached up front).
-    chain_lines = [chat_line(m, people, handles, replies) for m in chain]
+    chain_lines = [
+        "\n".join(filter(None, (chat_line(m, people, handles, replies), card_text(m.segments or [])))) for m in chain
+    ]
     target_suffix = handles.register(target.segments, urls=True) if quoted else ""
     trigger_suffix = handles.register(trigger.segments, urls=True)
     focus = list(handles.items)

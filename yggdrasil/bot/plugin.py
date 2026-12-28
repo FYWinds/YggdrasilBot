@@ -181,6 +181,12 @@ async def _chat(qq: QQ, incoming: Incoming, resolved: Resolved) -> None:
     await run(qq, incoming, resolved, "chat", resolved.args)
 
 
+async def _xcard(qq: QQ, incoming: Incoming, resolved: Resolved) -> None:
+    from yggdrasil.xcard.run import run
+
+    await run(qq, incoming, resolved)
+
+
 async def _clear(qq: QQ, incoming: Incoming, resolved: Resolved) -> None:
     """The group's chat up to here stays out of its requests; what follows the command is one."""
     from yggdrasil.agent import background
@@ -295,6 +301,7 @@ async def _ops(qq: QQ, incoming: Incoming, resolved: Resolved) -> None:
 HANDLERS: dict[str, Callable[[QQ, Incoming, Resolved], Coroutine[Any, Any, None]]] = {
     "tldr": _tldr,
     "chat": _chat,
+    "xcard": _xcard,
     "context.clear": _clear,
     "privacy.optout": _optout,
     "privacy.optin": _optin,

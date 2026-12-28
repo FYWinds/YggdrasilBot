@@ -36,6 +36,7 @@ import { fmtTime } from "@/lib/format";
 const TASK_LABELS: Record<string, string> = {
   chat: "对话",
   tldr: "TL;DR",
+  translate: "X 帖子翻译",
   quick_ack: "快速响应",
   ops: "管理操作",
   agent: "后台 agent",
