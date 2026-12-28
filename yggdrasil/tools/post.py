@@ -1,7 +1,9 @@
-"""A post of any site as a card shows it (``yggdrasil.linkcard``). The site adapters that can make a card return one."""
+"""A post of any site as a card shows it (``runs.linkcard``). The site adapters that can make a card return one."""
 
 from dataclasses import dataclass, field
 from typing import Literal
+
+from yggdrasil.tools.shapes import fmt_duration
 
 type Site = Literal["x", "weibo", "xiaohongshu", "bilibili", "reddit", "youtube"]
 type BlockKind = Literal["title", "text", "markdown", "article", "option", "note"]
@@ -52,7 +54,9 @@ class Post:
     quote: "Post | None" = None  # quoted or reposted
     quote_gone: str = ""  # why the quoted post can't be shown, when it can't
     above: list["Post"] = field(default_factory=list)  # what it answers, oldest first
-    more_below: int = 0  # the author's posts that go on from this one
+    below: list["Post"] = field(default_factory=list)  # the author's posts that go on from this one
+    reply_to: str = ""  # whom it answers, without the @; X only, like what follows
+    via: str = ""  # the API it was read from
 
     @property
     def who(self) -> str:
@@ -67,6 +71,5 @@ def media_label(m: Media) -> str:
         return f"图片（{m.alt}）" if m.alt else "图片"
     label = "GIF 动图的封面" if m.kind == "gif" else "视频封面"
     if m.duration_s:
-        minutes, seconds = divmod(round(m.duration_s), 60)
-        label += f"，时长 {minutes}:{seconds:02d}"
+        label += f"，时长 {fmt_duration(round(m.duration_s))}"
     return label

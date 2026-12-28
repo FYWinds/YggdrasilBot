@@ -9,7 +9,7 @@ import base64
 import json
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, cast
 
 import httpx
@@ -27,62 +27,12 @@ from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.settings import ModelSettings
 from pydantic_ai.usage import UsageLimits
 
-from yggdrasil.config import APP_CONFIG
-from yggdrasil.core.metrics import LLM_REQUESTS, LLM_TOKENS
+from yggdrasil.core.config import APP_CONFIG
+from yggdrasil.core.metrics import LLM_REQUESTS
+from yggdrasil.core.runtime import ProviderInfo, Route, Snapshot, snapshot
 from yggdrasil.llm.catalog import MANUAL_PREFIX, UPSTREAM_PREFIX, ModelCaps
 from yggdrasil.llm.errors import note_fallback
-from yggdrasil.llm.streaming import MeteredModel
-from yggdrasil.runtime import ProviderInfo, Route, Snapshot, snapshot
-
-TASKS = (
-    "chat",
-    "tldr",
-    # Translates the posts of link cards (``xgg <link>``).
-    "translate",
-    "quick_ack",
-    "ops",
-    # Agent tasks inside sandboxes (omp via the LLM relay); Anthropic-format providers only.
-    "agent",
-    "vision",
-    # Describes, tags and moderates collected stickers (yggdrasil.stickers.tagging).
-    "sticker",
-    "moderation",
-    "embedding",
-    # Vectors of pictures and texts in one space (yggdrasil.gallery): a multimodal model on an OpenAI-style
-    # /embeddings that takes image_url items, such as wemm-embedding-2b.
-    "image_embedding",
-    "rerank",
-    "memory_topic",
-    "memory_glossary",
-    "memory_profile",
-    "memory_digest",
-    # Image generation (the generate_image tool), a direct POST {base}/images in OpenRouter's shape.
-    "image",
-    # Picks a sticker to drop into the chat (yggdrasil.stickers.drop): a decision model such as Jev on OpenRouter's
-    # Decisions API or Gemini Decision on Google's, not a chat model.
-    "sticker_pick",
-)
-# Capabilities a route's models must have; checked on save when the catalog knows the model.
-# Agents with tools or structured output (pydantic-ai output tools) need tool calling.
-TASK_NEEDS: dict[str, tuple[str, ...]] = {
-    "vision": ("vision",),
-    "sticker": ("vision", "tools"),
-    "translate": ("vision", "tools"),
-    "image": ("image_output",),
-    **dict.fromkeys(
-        (
-            "chat",
-            "tldr",
-            "ops",
-            "agent",
-            "memory_topic",
-            "memory_glossary",
-            "memory_profile",
-            "memory_digest",
-        ),
-        ("tools",),
-    ),
-}
+from yggdrasil.llm.streaming import MeteredModel, record_usage
 
 _SETTING_KEYS = {
     "temperature",
@@ -167,10 +117,16 @@ class ResolvedModel:
     task: str
     model: Model
     settings: ModelSettings
-    limits: UsageLimits
+    limits: Mapping[str, int]  # what the route sets of request_limit, tool_calls_limit and total_tokens_limit
     label: str  # "provider/model" of the primary
     prompted: bool = False  # structured output is asked for in the instructions and answered as JSON text
-    route_limits: Mapping[str, int] = field(default_factory=dict)  # explicit per-route overrides from console (M24)
+
+    def usage_limits(self, requests: int = 50) -> UsageLimits:
+        """The hard limits of a run; ``requests`` is for a route that sets no request_limit."""
+        return UsageLimits(
+            request_limit=self.limits.get("request_limit", requests),
+            total_tokens_limit=self.limits.get("total_tokens_limit"),
+        )
 
 
 # Newer Claude models (and some gateways) reject a forced tool_choice, which pydantic-ai sends for
@@ -341,38 +297,28 @@ def chat_model(
     task: str,
     snap: Snapshot | None = None,
     *,
-    default_limits: UsageLimits | None = None,
     pinned: Pinned | None = None,
 ) -> ResolvedModel:
     """``pinned`` (see ``Pinned``) is for a route that ``pins``."""
     snap = snap or snapshot()
     r = route(task, snap)
-    primary_p = _provider(snap, r.provider_id, task)
+    served = _served(task, snap)
+    if not served:
+        raise TaskNotConfigured(task)
+    primary_p = served[0][0]
     forced = bool(r.params.get("forced_tool_choice", False))
-    primary = _build_model(task, r.model, primary_p, forced, pinned)
-    model = primary
-    if r.fallback_provider_id and r.fallback_model:
-        fb_p = snap.providers.get(r.fallback_provider_id)
-        if fb_p and fb_p.enabled:
-            fallback = _build_model(task, r.fallback_model, fb_p, forced, pinned)
-            model = FallbackModel(primary, fallback, fallback_on=note_fallback)
+    model, *fallbacks = (_build_model(task, name, p, forced, pinned) for p, name in served)
+    if fallbacks:
+        model = FallbackModel(model, *fallbacks, fallback_on=note_fallback)
     settings: dict[str, Any] = {k: v for k, v in r.params.items() if k in _SETTING_KEYS}
-    limits = default_limits or UsageLimits()
-    if r.limits:
-        limits = UsageLimits(
-            request_limit=r.limits.get("request_limit", limits.request_limit),
-            tool_calls_limit=r.limits.get("tool_calls_limit", limits.tool_calls_limit),
-            total_tokens_limit=r.limits.get("total_tokens_limit", limits.total_tokens_limit),
-        )
     prompted = primary_p.api_format == "anthropic" and not forced
     return ResolvedModel(
         task,
         model,
         ModelSettings(**settings),
-        limits,
+        r.limits,
         f"{primary_p.name}/{r.model}",
         prompted,
-        route_limits=dict(r.limits) if r.limits else {},
     )
 
 
@@ -410,27 +356,9 @@ def sees_images(task: str, snap: Snapshot | None = None) -> bool:
     return bool(caps) and all(c is not None and c.vision for c in caps)
 
 
-def record_usage(task: str, model: str, *, input_tokens: int, output_tokens: int, cached: int = 0) -> None:
-    attrs = {"task": task, "model": model}
-    LLM_REQUESTS.add(1, attrs)
-    LLM_TOKENS.add(input_tokens, {**attrs, "direction": "input"})
-    LLM_TOKENS.add(output_tokens, {**attrs, "direction": "output"})
-    if cached:
-        LLM_TOKENS.add(cached, {**attrs, "direction": "cached"})
-
-
-async def embed(
-    texts: list[str], *, snap: Snapshot | None = None, provider_id: int | None = None, model: str | None = None
-) -> list[list[float]]:
-    """Embed with the active embedding space (or an explicit provider/model during re-embedding)."""
-    snap = snap or snapshot()
-    if provider_id is None or model is None:
-        if snap.embed_space is not None:
-            provider_id, model = snap.embed_space.provider_id, snap.embed_space.model
-        else:
-            r = route("embedding", snap)
-            provider_id, model = r.provider_id, r.model
-    p = _provider(snap, provider_id, "embedding")
+async def embed(texts: list[str], *, provider_id: int, model: str) -> list[list[float]]:
+    """Embed with an embedding space's provider and model."""
+    p = _provider(snapshot(), provider_id, "embedding")
     out: list[list[float]] = []
     # CPU embedding runs ~220 tok/s and texts reach ~1900 tokens (EMBED_MAX_CHARS): 8 per request stays
     # well inside the client's 180 s timeout; 32 took ~270 s, timed out and was retried forever.
@@ -459,6 +387,10 @@ async def embed_mixed(task: str, inputs: Sequence[str | bytes]) -> list[list[flo
     return [d.embedding for d in sorted(resp.data, key=lambda d: d.index)]
 
 
+def _bearer(p: ProviderInfo) -> dict[str, str]:
+    return {"Authorization": f"Bearer {p.api_key}"} if p.api_key else {}
+
+
 async def rerank(
     query: str, documents: list[str], *, top_n: int | None = None, snap: Snapshot | None = None
 ) -> list[tuple[int, float]]:
@@ -468,14 +400,11 @@ async def rerank(
     snap = snap or snapshot()
     r = route("rerank", snap)
     p = _provider(snap, r.provider_id, "rerank")
-    headers = {"User-Agent": APP_CONFIG.llm_user_agent, **p.headers}
-    if p.api_key:
-        headers["Authorization"] = f"Bearer {p.api_key}"
     async with httpx.AsyncClient(timeout=60) as client:
         resp = await client.post(
             f"{p.base_url}/rerank",
             json={"model": r.model, "query": query, "documents": documents, "top_n": top_n or len(documents)},
-            headers=headers,
+            headers={"User-Agent": APP_CONFIG.llm_user_agent, **p.headers, **_bearer(p)},
         )
         resp.raise_for_status()
         results = resp.json().get("results", [])
@@ -483,8 +412,29 @@ async def rerank(
     return sorted(((int(x["index"]), float(x["relevance_score"])) for x in results), key=lambda t: -t[1])
 
 
-class ImageError(Exception):
-    """The image API refused or failed; the message is the provider's own explanation."""
+class UpstreamError(Exception):
+    """The image or Decisions API refused or failed; the message is the provider's own explanation."""
+
+
+async def _post(
+    p: ProviderInfo, url: str, body: dict[str, Any], auth: dict[str, str], *, timeout_s: float
+) -> dict[str, Any]:
+    """The JSON object ``url`` answers with. Raises ``UpstreamError``."""
+    headers = {"User-Agent": APP_CONFIG.llm_user_agent, **p.headers, **auth}
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(timeout_s, connect=10)) as client:
+            resp = await client.post(url, json=body, headers=headers)
+    except httpx.HTTPError as e:
+        raise UpstreamError(f"请求失败：{type(e).__name__}") from e
+    try:
+        data = resp.json()
+    except ValueError:
+        data = None
+    if resp.status_code >= 400 or not isinstance(data, dict):
+        error = data.get("error") if isinstance(data, dict) else None
+        message = error.get("message") if isinstance(error, dict) else None
+        raise UpstreamError(f"{resp.status_code} {message or resp.text[:300] or resp.reason_phrase}")
+    return data
 
 
 @dataclass(frozen=True, slots=True)
@@ -497,11 +447,7 @@ class GeneratedImages:
 
 
 async def generate_images(
-    prompt: str,
-    *,
-    references: Sequence[tuple[bytes, str]] = (),
-    aspect_ratio: str | None = None,
-    client: httpx.AsyncClient | None = None,
+    prompt: str, *, references: Sequence[tuple[bytes, str]] = (), aspect_ratio: str | None = None
 ) -> GeneratedImages:
     """OpenRouter's ``POST {base}/images`` (text to image, or edits with reference images) for the ``image`` route.
 
@@ -518,44 +464,25 @@ async def generate_images(
             {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{base64.b64encode(data).decode()}"}}
             for data, mime in references
         ]
-    headers = {"User-Agent": APP_CONFIG.llm_user_agent, **p.headers}
-    if p.api_key:
-        headers["Authorization"] = f"Bearer {p.api_key}"
-    label = f"{p.name}/{r.model}"
-    try:
-        if client is not None:
-            resp = await client.post(f"{p.base_url}/images", json=body, headers=headers)
-        else:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(300, connect=10)) as own:
-                resp = await own.post(f"{p.base_url}/images", json=body, headers=headers)
-    except httpx.HTTPError as e:
-        raise ImageError(f"请求失败：{type(e).__name__}") from e
-    try:
-        data = resp.json()
-    except ValueError:
-        data = None
-    if resp.status_code >= 400 or not isinstance(data, dict):
-        error = data.get("error") if isinstance(data, dict) else None
-        message = error.get("message") if isinstance(error, dict) else None
-        raise ImageError(f"{resp.status_code} {message or resp.text[:300] or resp.reason_phrase}")
+    data = await _post(p, f"{p.base_url}/images", body, _bearer(p), timeout_s=300)
     images = [
         (base64.b64decode(item["b64_json"]), str(item.get("media_type") or "image/png"))
         for item in data.get("data") or []
         if isinstance(item, dict) and item.get("b64_json")
     ]
     if not images:
-        raise ImageError("没有返回图片")
+        raise UpstreamError("没有返回图片")
     usage = data.get("usage") or {}
     input_tokens, output_tokens = int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0)
     record_usage("image", r.model, input_tokens=input_tokens, output_tokens=output_tokens)
     cost = usage.get("cost")
     return GeneratedImages(
-        images, label, input_tokens, output_tokens, float(cost) if isinstance(cost, int | float) else None
+        images,
+        f"{p.name}/{r.model}",
+        input_tokens,
+        output_tokens,
+        float(cost) if isinstance(cost, int | float) else None,
     )
-
-
-class DecisionError(Exception):
-    """The Decisions API refused or failed; the message is the provider's own explanation."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -578,9 +505,7 @@ def _google_question(question: dict[str, Any]) -> dict[str, Any]:
     return {**question, "criteria": {f"{answer}_description": text for answer, text in criteria.items()}}
 
 
-async def decide(
-    task: str, state: Any, questions: dict[str, dict[str, Any]], *, client: httpx.AsyncClient | None = None
-) -> Decisions:
+async def decide(task: str, state: Any, questions: dict[str, dict[str, Any]]) -> Decisions:
     """A Decisions API (typed questions about ``state``, answered with probabilities) for ``task``'s route.
 
     OpenRouter's (``POST {origin}/api/alpha/decisions``), or Google's own (``POST …/v1beta/decisions``) when the
@@ -591,36 +516,20 @@ async def decide(
     snap = snapshot()
     r = route(task, snap)
     p = _provider(snap, r.provider_id, task)
-    headers = {"User-Agent": APP_CONFIG.llm_user_agent, **p.headers}
     base = p.base_url.removesuffix("/")
     body: dict[str, Any] = {**r.params, "model": r.model}
     if httpx.URL(base).host == _GOOGLE_HOST:
         url = base.removesuffix("/openai") + "/decisions"
         body["input"] = state if isinstance(state, str) else json.dumps(state, ensure_ascii=False)
         body["questions"] = {key: _google_question(q) for key, q in questions.items()}
-        if p.api_key:
-            headers["x-goog-api-key"] = p.api_key  # a bearer token there has to be an OAuth one
+        auth = {"x-goog-api-key": p.api_key} if p.api_key else {}  # a bearer token there has to be an OAuth one
     else:
         url = base.removesuffix("/v1") + "/alpha/decisions"
         body |= {"state": state, "questions": questions}
-        if p.api_key:
-            headers["Authorization"] = f"Bearer {p.api_key}"
-    try:
-        if client is not None:
-            resp = await client.post(url, json=body, headers=headers)
-        else:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(60, connect=10)) as own:
-                resp = await own.post(url, json=body, headers=headers)
-    except httpx.HTTPError as e:
-        raise DecisionError(f"request failed: {type(e).__name__}") from e
-    try:
-        data = resp.json()
-    except ValueError:
-        data = None
-    if resp.status_code >= 400 or not isinstance(data, dict) or not isinstance(data.get("answers"), dict):
-        error = data.get("error") if isinstance(data, dict) else None
-        message = error.get("message") if isinstance(error, dict) else None
-        raise DecisionError(f"{resp.status_code} {message or resp.text[:300] or resp.reason_phrase}")
+        auth = _bearer(p)
+    data = await _post(p, url, body, auth, timeout_s=60)
+    if not isinstance(data.get("answers"), dict):
+        raise UpstreamError(f"no answers: {json.dumps(data, ensure_ascii=False)[:300]}")
     usage = data.get("usage") or {}
     input_tokens = int(usage.get("input_tokens") or usage.get("total_input_tokens") or 0)  # the latter is Google's
     record_usage(task, r.model, input_tokens=input_tokens, output_tokens=int(usage.get("output_tokens") or 0))

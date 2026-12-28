@@ -1,7 +1,6 @@
 """YouTube: what the watch page shows, and the captions as a transcript."""
 
 import asyncio
-import json
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -11,13 +10,14 @@ from typing import Any
 import httpx
 
 from yggdrasil.tools.post import Block, Count, Media, Post
-from yggdrasil.tools.web.adapters.common import cn_count, no_transcript, optional_json, transcript
+from yggdrasil.tools.shapes import as_dict, cn_count
+from yggdrasil.tools.web.adapters.common import embedded_json, no_transcript, optional_json, transcript
 from yggdrasil.tools.web.model import AdapterResult, Extracted
 
 HOSTS = ("www.youtube.com", "youtube.com", "m.youtube.com", "youtu.be")
 _YT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 _YT_ID_PATHS = frozenset({"shorts", "live", "embed"})
-_YT_INITIAL_DATA = "var ytInitialData = "
+_YT_INITIAL_DATA_RE = re.compile(r"var ytInitialData = ")
 _YT_MAX_CHAPTERS = 100
 _YT_COVER_RE = re.compile(r'<meta property="og:image" content="(https://i\.ytimg\.com/[^"]+)"')
 _YT_VIEWS_RE = re.compile(r"([\d,]{1,20})\s*次观看")
@@ -72,8 +72,7 @@ async def card(client: httpx.AsyncClient, url: httpx.URL) -> Post | None:
     if watch is None:
         return None
     cover = _YT_COVER_RE.search(resp.text)
-    details = player.get("videoDetails") if isinstance(player, dict) else None
-    seconds = str(details.get("lengthSeconds")) if isinstance(details, dict) else ""
+    seconds = str(as_dict(as_dict(player).get("videoDetails")).get("lengthSeconds"))
     views = _YT_VIEWS_RE.fullmatch(watch.views)
     counts = [
         Count("plays", "播放", cn_count(int(views[1].replace(",", ""))) if views else watch.views),
@@ -126,7 +125,7 @@ async def _youtube_transcript(client: httpx.AsyncClient, vid: str) -> str:
     track = min(tracks, key=_youtube_track_rank)
     src = httpx.URL(str(track["baseUrl"])).copy_set_param("fmt", "json3")
     captions = await optional_json(client.get(src), "youtube captions")
-    events = captions.get("events") if isinstance(captions, dict) else None
+    events = as_dict(captions).get("events")
     text = transcript(
         (int(e.get("tStartMs") or 0) / 1000, "".join(str(s.get("utf8", "")) for s in e.get("segs") or ()))
         for e in events or ()
@@ -176,17 +175,11 @@ def parse_youtube_watch(html: str, final_url: str) -> Extracted | None:
 def _parse_watch(html: str) -> _Watch | None:
     """A watch page's ``ytInitialData``. Datacenter IPs get the page but not the player data (a "confirm you're not a
     bot" check); this still carries everything shown below the video."""
-    start = html.find(_YT_INITIAL_DATA)
-    if start < 0:
-        return None
-    try:
-        data, _ = json.JSONDecoder().raw_decode(html, start + len(_YT_INITIAL_DATA))
-    except ValueError:
-        return None
+    data = embedded_json(html, _YT_INITIAL_DATA_RE)
     primary = next(_find_key(data, "videoPrimaryInfoRenderer"), None) or {}
     title = _yt_text(primary.get("title"))
     if not title:
-        return None  # unavailable video, or a layout we do not know: the generic path takes over
+        return None  # no data, an unavailable video, or a layout we do not know: the generic path takes over
     secondary = next(_find_key(data, "videoSecondaryInfoRenderer"), None) or {}
     owner = (secondary.get("owner") or {}).get("videoOwnerRenderer") or {}
     like_button = next(_find_key(primary, "likeButtonViewModel"), None)

@@ -15,27 +15,26 @@ from tests.support.agent import run_ctx
 from tests.support.files import colors, png
 from tests.support.jobs import job
 from tests.support.qq import FakeQQ
-from yggdrasil import media as media_mod
-from yggdrasil import relay
-from yggdrasil.agent import bridge
-from yggdrasil.agent.deps import Handles
-from yggdrasil.agent.tools import attachments, images
-from yggdrasil.agent.tools.sandbox import sh
-from yggdrasil.config import APP_CONFIG
+from yggdrasil.core.config import APP_CONFIG
+from yggdrasil.core.runtime import Snapshot
+from yggdrasil.core.schema import BotReply, Section
+from yggdrasil.core.settings import Settings
+from yggdrasil.domain import media as media_mod
+from yggdrasil.domain.transcript.capture import ToolRecord, TranscriptRecorder, entries
+from yggdrasil.domain.transcript.schema import Entry
+from yggdrasil.llm import relay
 from yggdrasil.llm.registry import GeneratedImages
+from yggdrasil.llm.relay.grants import ToolScope
+from yggdrasil.llm.relay.server import Relay
 from yggdrasil.qq import client as qq_client
-from yggdrasil.relay import bridge as relay_bridge
-from yggdrasil.relay.grants import ToolScope
-from yggdrasil.relay.server import Relay
-from yggdrasil.runtime import Snapshot
-from yggdrasil.sandbox.backend import ExecResult
-from yggdrasil.sandbox.job_model import job_key
-from yggdrasil.schema import BotReply, Section
-from yggdrasil.settings import Settings
-from yggdrasil.tools import web
+from yggdrasil.runs.agent import bridge, bridge_http
+from yggdrasil.runs.agent.deps import Handles
+from yggdrasil.runs.agent.tools import attachments, images
+from yggdrasil.runs.agent.tools.sandbox import sh
+from yggdrasil.sandbox.backend import ExecResult, SandboxdWorkspace
+from yggdrasil.sandbox.state import job_key
+from yggdrasil.tools.web import fetch
 from yggdrasil.tools.web.model import ImageLink
-from yggdrasil.transcript.capture import ToolRecord, TranscriptRecorder, entries
-from yggdrasil.transcript.schema import Entry
 
 GROUP = 10001
 URL = "http://relay.test"
@@ -45,30 +44,27 @@ PICTURE = "https://img.example.com/cat.png"
 @pytest.fixture(autouse=True)
 def runtime(snapshot: Callable[..., Snapshot], monkeypatch: pytest.MonkeyPatch) -> FakeQQ:
     snapshot()
-    bridge.register_bridge()
     qq = FakeQQ()
     monkeypatch.setattr(qq_client, "connected", lambda: qq)
 
     async def read(url: str, **_: Any) -> Any:
         raise ImageLink(url)  # read_url registers the picture as an img#N handle
 
-    monkeypatch.setattr(web, "read_url", read)
+    monkeypatch.setattr(fetch, "read_url", read)
     return qq
 
 
 @pytest.fixture
 async def client() -> AsyncIterator[httpx.AsyncClient]:
     async with httpx.AsyncClient() as http:
-        app = Relay(http).app()
+        app = Relay(http).app(bridge_http.ROUTES)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=URL) as c:
             yield c
 
 
 async def _token(job_id: str = "job1", tools: tuple[str, ...] = ("read_url", "view_image"), limit: int = 30) -> str:
     scope = ToolScope(tools, 20002, "inv-1", limit)
-    return await relay.issue_token(
-        group_id=GROUP, job_id=job_id, models=[], max_input_tokens=0, max_output_tokens=0, ttl_s=600, scope=scope
-    )
+    return await relay.issue_token(group_id=GROUP, job_id=job_id, ttl_s=600, scope=scope)
 
 
 def _auth(token: str) -> dict[str, str]:
@@ -102,7 +98,7 @@ async def test_refusals(client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPat
     not_json = await client.post("/v1/tools/read_url", headers=_auth(token), content=b"{oops")
     assert not_json.status_code == 422
 
-    monkeypatch.setattr(relay_bridge, "MAX_BODY_BYTES", 256)
+    monkeypatch.setattr(bridge_http, "MAX_BODY_BYTES", 256)
     big = await client.post("/v1/tools/read_url", headers=_auth(token), json={"url_or_handle": "x" * 300})
     assert big.status_code == 413
 
@@ -122,6 +118,8 @@ async def test_tool_calls_and_media_fetches_share_the_limit(client: httpx.AsyncC
 
 class _Backend:
     """A workspace whose ``ygg sh run`` executes a script that calls the bridge with the step's bridge.json."""
+
+    ygg = SandboxdWorkspace.ygg
 
     def __init__(self, client: httpx.AsyncClient, call: tuple[str, dict[str, Any]] | None = None) -> None:
         self.client = client
@@ -169,8 +167,8 @@ async def test_a_live_runs_call_lands_in_the_run_and_ends_with_it(
     assert h.data["url"] == PICTURE
     assert text.startswith("[退出码 0")
     assert "（代码里调用了 read_url×1，共 " in text.splitlines()[-1]
-    assert ctx.deps.tool_counts["ygg:read_url"] == 1
-    assert ctx.deps.tool_counts["read_url"] == 0
+    assert ctx.deps.spend.calls["ygg:read_url"] == 1
+    assert ctx.deps.spend.calls["read_url"] == 0
     # The transcript keeps the call in full under the sh call that made it.
     recorder = TranscriptRecorder(tools={"call-sh": ToolRecord("sh", started, time.time(), result=text)})
     [entry] = [e for e in entries(recorder, ctx.deps.notes) if e.call_id == "call-sh"]

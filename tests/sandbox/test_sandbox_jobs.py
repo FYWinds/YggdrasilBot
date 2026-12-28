@@ -15,25 +15,17 @@ from pydantic_ai.workspaces import WorkspaceRef, WorkspaceUnavailableError
 from ygg._common import clean as helper_clean
 
 from tests.sandbox.local_rpc import LocalRpc, fake_env
-from yggdrasil import relay
-from yggdrasil.sandbox import SandboxError, SandboxToolError, omp
+from yggdrasil.core.settings import Settings, ToolSettings
+from yggdrasil.domain.jobs import omp
+from yggdrasil.domain.jobs.model import ACTIVE_KEY, Job, JobEvent, ReportDeferred, Requester, keep_field, running_key
+from yggdrasil.domain.jobs.ops import JobOps, Output, clean_output
+from yggdrasil.domain.jobs.runner import START_MARGIN_S, WRAP_UP_S, JobRunner
+from yggdrasil.domain.transcript.notes import Blob
+from yggdrasil.domain.transcript.schema import Entry, Usage
+from yggdrasil.llm import relay
+from yggdrasil.sandbox import SandboxError, SandboxToolError
 from yggdrasil.sandbox.backend import UNKNOWN_OUTCOME
-from yggdrasil.sandbox.job_model import (
-    ACTIVE_KEY,
-    Job,
-    JobEvent,
-    ReportDeferred,
-    Requester,
-    job_key,
-    keep_field,
-    running_key,
-)
-from yggdrasil.sandbox.job_ops import JobOps, Output, clean_output
-from yggdrasil.sandbox.jobs import START_MARGIN_S, WRAP_UP_S, JobRunner
-from yggdrasil.sandbox.state import keep_key
-from yggdrasil.settings import Settings, ToolSettings
-from yggdrasil.transcript.notes import Blob
-from yggdrasil.transcript.schema import Entry, Usage
+from yggdrasil.sandbox.state import job_key, keep_key
 
 GROUP = 10001
 WS = "train"
@@ -92,16 +84,17 @@ class FakeBackend:
 
 
 class FakeOps(JobOps):
-    def __init__(self, pod: Pod) -> None:
+    def __init__(self, pod: Pod, directory: str) -> None:
         self.pod = pod
+        self.dir = directory
 
     async def write(self, path: str, data: bytes) -> None:
         self.pod.files[path] = data
         self.pod.dirs.add(path.rsplit("/", 1)[0])
 
-    async def start_sh(self, directory: str) -> int:
-        assert f"{directory}/script.sh" in self.pod.files
-        self.pod.dirs.add(directory)
+    async def start_sh(self) -> int:
+        assert f"{self.dir}/script.sh" in self.pod.files
+        self.pod.dirs.add(self.dir)
         self.pod.next_pid += 1
         if self.pod.during_start is not None:
             await self.pod.during_start()
@@ -109,45 +102,42 @@ class FakeOps(JobOps):
             raise self.pod.start_error
         return self.pod.next_pid
 
-    async def start_rpc(self, directory: str, argv: list[str], env: dict[str, str], *, cwd: str) -> int:
+    async def start_rpc(self, argv: list[str], env: dict[str, str], *, cwd: str) -> int:
         self.pod.rpc_starts.append((argv, env, cwd))
-        self.pod.dirs.add(directory)
-        rpc = LocalRpc(self.pod.tmp / directory.rsplit("/", 1)[-1])
-        self.pod.rpcs[directory] = rpc
+        self.pod.dirs.add(self.dir)
+        rpc = LocalRpc(self.pod.tmp / self.dir.rsplit("/", 1)[-1])
+        self.pod.rpcs[self.dir] = rpc
         pid = await rpc.start(fake_env(self.pod.mode))
         if self.pod.during_start is not None:
             await self.pod.during_start()
         return pid
 
-    async def kill(self, directory: str) -> None:
-        self.pod.killed.append(directory)
-        if directory in self.pod.rpcs:
-            await self.pod.rpcs[directory].kill()
+    async def kill(self) -> None:
+        self.pod.killed.append(self.dir)
+        if self.dir in self.pod.rpcs:
+            await self.pod.rpcs[self.dir].kill()
         else:
-            self.pod.exits.setdefault(directory, omp.ExitInfo(exit=None, signal=15))
+            self.pod.exits.setdefault(self.dir, omp.ExitInfo(exit=None, signal=15))
 
-    async def send(self, directory: str, frame: dict[str, Any]) -> None:
-        await self.pod.rpcs[directory].send(frame)
+    async def send(self, frame: dict[str, Any]) -> None:
+        await self.pod.rpcs[self.dir].send(frame)
 
-    async def close_stdin(self, directory: str) -> None:
-        await self.pod.rpcs[directory].close_stdin()
+    async def close_stdin(self) -> None:
+        await self.pod.rpcs[self.dir].close_stdin()
 
-    async def poll(self, directory: str, events: str = "", offset: int = 0, limit: int = 0) -> omp.Poll:
-        if directory not in self.pod.dirs:
+    async def poll(self, offset: int = 0, limit: int = 0) -> omp.Poll:
+        if self.dir not in self.pod.dirs:
             return omp.Poll(gone=True, exit=None, data=b"")
-        if directory in self.pod.rpcs:
-            return await self.pod.rpcs[directory].poll(offset, limit)
-        return omp.Poll(gone=False, exit=self.pod.exits.get(directory), data=b"")
+        if self.dir in self.pod.rpcs:
+            return await self.pod.rpcs[self.dir].poll(offset, limit)
+        return omp.Poll(gone=False, exit=self.pod.exits.get(self.dir), data=b"")
 
     async def output(self, path: str, *, head: int, tail: int) -> Output:
         data = self.pod.files.get(path, b"")
         return Output(text=data.decode(), size=len(data))
 
-    async def tail_text(self, path: str, chars: int) -> str:
-        directory = path.rsplit("/", 1)[0]
-        if directory in self.pod.rpcs:
-            return await self.pod.rpcs[directory].stderr_tail(chars)
-        return ""
+    async def stderr_tail(self, limit: int) -> str:
+        return await self.pod.rpcs[self.dir].stderr_tail(limit)
 
     async def file_size(self, path: str) -> int | None:
         data = self.pod.files.get(path)
@@ -250,7 +240,7 @@ def make_runner(
     return JobRunner(
         workspaces=lambda: FakeWorkspaces(pod),  # pyright: ignore[reportArgumentType, reportReturnType]
         redis=lambda: redis,  # pyright: ignore[reportArgumentType, reportReturnType]
-        ops=lambda backend: FakeOps(pod),
+        ops=lambda backend, directory: FakeOps(pod, directory),
         report=reports,
         archive=archive or Archive(),
         transcribe=transcripts or Transcripts(),
@@ -297,8 +287,8 @@ def fake_relay(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     async def revoke(job_id: str) -> None:
         calls["revoked"].append(job_id)
 
-    async def usage(job_id: str) -> relay.RelayUsage:
-        return relay.RelayUsage(requests=3, input_tokens=1200, cached_tokens=800, output_tokens=90)
+    async def usage(job_id: str) -> dict[str, int]:
+        return {"requests": 3, "input_tokens": 1200, "cached_tokens": 800, "output_tokens": 90}
 
     monkeypatch.setattr(relay, "relay_url", lambda: "http://10.0.0.1:8090")
     monkeypatch.setattr(relay, "relay_models", models)

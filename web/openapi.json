@@ -8285,7 +8285,7 @@
           "mode"
         ],
         "title": "OpsReply",
-        "description": "The structured answer of the ops agent (``yggdrasil.ops.agent``)."
+        "description": "The structured answer of the ops agent."
       },
       "OutputPart": {
         "properties": {
@@ -10664,6 +10664,10 @@
             "type": "string",
             "title": "Task"
           },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
           "route": {
             "anyOf": [
               {
@@ -10678,6 +10682,7 @@
         "type": "object",
         "required": [
           "task",
+          "label",
           "route"
         ],
         "title": "TaskRouteRow"

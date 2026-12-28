@@ -1799,7 +1799,7 @@ export type Ok = {
 /**
  * OpsReply
  *
- * The structured answer of the ops agent (``yggdrasil.ops.agent``).
+ * The structured answer of the ops agent.
  */
 export type OpsReply = {
     /**
@@ -3310,6 +3310,10 @@ export type TaskRouteRow = {
      * Task
      */
     task: string;
+    /**
+     * Label
+     */
+    label: string;
     route: RouteOut | null;
 };
 

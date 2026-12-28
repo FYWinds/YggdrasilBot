@@ -9,10 +9,11 @@ import pytest
 
 from tests.support.groups import fresh_group
 from tests.support.jobs import job
-from yggdrasil.sandbox import archive
-from yggdrasil.sandbox.job_model import ACTIVE_KEY, Job, JobEvent, job_key
-from yggdrasil.transcript import store
-from yggdrasil.transcript.schema import Entry, TextPart
+from yggdrasil.domain.jobs import archive
+from yggdrasil.domain.jobs.model import ACTIVE_KEY, Job, JobEvent
+from yggdrasil.domain.transcript import store
+from yggdrasil.domain.transcript.schema import Entry, TextPart
+from yggdrasil.sandbox.state import job_key
 
 pytestmark = pytest.mark.db
 

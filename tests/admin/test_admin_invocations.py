@@ -10,9 +10,9 @@ import pytest
 from sqlalchemy import update
 
 from tests.support.groups import fresh_group
-from yggdrasil.db.models import Invocation, UserAlias
-from yggdrasil.db.session import get_session
-from yggdrasil.execution import recalls, runner
+from yggdrasil.core.db.models import Invocation, UserAlias
+from yggdrasil.core.db.session import get_session
+from yggdrasil.runs.execution import recalls, runner
 
 pytestmark = [pytest.mark.db, pytest.mark.usefixtures("runs")]
 

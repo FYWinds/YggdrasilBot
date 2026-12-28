@@ -9,11 +9,38 @@ import nonebot
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from nonebot.adapters.onebot.v11 import Adapter as OneBotV11Adapter
+from pydantic_ai import Agent
+from pydantic_ai.models.instrumented import InstrumentationSettings
 from sqlalchemy import text
 
-from yggdrasil.config import APP_CONFIG, DB_CONFIG, LOG_CONFIG
+from yggdrasil.app.admin import build_api, mount
+from yggdrasil.core import runtime
+from yggdrasil.core.config import APP_CONFIG, DB_CONFIG, LOG_CONFIG
+from yggdrasil.core.db.partitions import months_of_runway
+from yggdrasil.core.db.session import dispose_engine, engine, init_engine
+from yggdrasil.core.inflight import drain
 from yggdrasil.core.log import LOGGER, setup_logging
+from yggdrasil.core.metrics import observe_gauge
+from yggdrasil.core.readiness import wait_for_dependencies
+from yggdrasil.core.runtime import snapshot
+from yggdrasil.core.telemetry import setup_telemetry, shutdown_telemetry
+from yggdrasil.domain.chat.writer import WRITER
+from yggdrasil.domain.gallery import collect as gallery_collect
+from yggdrasil.domain.jobs.runner import runner
+from yggdrasil.domain.moderation.review import expire_loop, refresh_pending
+from yggdrasil.domain.stickers import collect as sticker_collect
+from yggdrasil.domain.stickers.drop import deliver_forever
+from yggdrasil.domain.stores.seed import seed_defaults
+from yggdrasil.llm.relay.server import start_relay, stop_relay
+from yggdrasil.qq import hooks, milky_link, state
+from yggdrasil.qq.client import client
 from yggdrasil.qq.milky import Adapter as MilkyAdapter
+from yggdrasil.runs.agent import bridge_http
+from yggdrasil.runs.execution import tokens
+from yggdrasil.runs.execution.record import fail_stale_running
+from yggdrasil.runs.ops import panel
+from yggdrasil.runs.pipeline.report import run_report
+from yggdrasil.sandbox import manager
 
 _tasks: list[asyncio.Task] = []
 _gauges: dict[str, list[tuple[float, dict[str, str]]]] = {}
@@ -22,11 +49,6 @@ _gauges: dict[str, list[tuple[float, dict[str, str]]]] = {}
 async def _gauge_loop() -> None:
     """Refresh DB-derived gauges (memory lag, partitions runway, pending reviews) and sandbox workspace
     gauges once a minute; also drops sandbox mappings whose claim is gone."""
-    from yggdrasil.db.partitions import months_of_runway
-    from yggdrasil.db.session import engine
-    from yggdrasil.moderation.review import refresh_pending
-    from yggdrasil.runtime import snapshot
-
     while True:
         try:
             pending = await refresh_pending()
@@ -57,14 +79,11 @@ async def _gauge_loop() -> None:
 
 
 async def _sandbox_gauges() -> None:
-    from yggdrasil.sandbox import manager
-
     mgr = manager()
     if not mgr.configured:
         return
     try:
-        await mgr.reconcile()
-        infos = [i for i in await mgr.list() if not i.pending]
+        infos = [i for i in await mgr.workspaces() if not i.pending]
         _gauges["sandbox_workspaces"] = [(float(len(infos)), {})]
         _gauges["sandbox_links"] = [(float(sum(len(i.links) for i in infos)), {})]
     except asyncio.CancelledError:
@@ -75,8 +94,6 @@ async def _sandbox_gauges() -> None:
 
 def _protocols(self_ids: set[str]) -> dict[str, str]:
     """The protocol ("milky" | "onebot") of each connected bot in ``self_ids``."""
-    from yggdrasil.qq.client import client
-
     out: dict[str, str] = {}
     for sid, bot in nonebot.get_bots().items():
         if sid in self_ids:
@@ -93,10 +110,6 @@ def _per_protocol(self_ids: set[str]) -> list[tuple[float, dict[str, str]]]:
 
 
 def _register_gauges() -> None:
-    from yggdrasil.core.metrics import observe_gauge
-    from yggdrasil.ingest.writer import WRITER
-    from yggdrasil.qq import state
-
     observe_gauge("ygg.qq.connected", "{bot}", lambda: _per_protocol(set(state.connected)))
     # Connected and not reported logged out: what actually decides whether QQ messages flow.
     observe_gauge("ygg.qq.logged_in", "{bot}", lambda: _per_protocol(set(state.connected) - state.offline))
@@ -118,8 +131,6 @@ def _register_gauges() -> None:
 
 
 def _health_routes(app: FastAPI) -> None:
-    from yggdrasil.db.session import engine
-
     @app.get("/healthz", include_in_schema=False)
     async def healthz() -> dict[str, str]:
         return {"status": "ok"}
@@ -141,8 +152,6 @@ def _health_routes(app: FastAPI) -> None:
         connections move at shutdown: SnowLuma reconnects to the new pod once SIGTERM closes its socket, and the new
         pod's Milky link connects once this one releases the link lease (``qq.milky_link``).
         """
-        from yggdrasil.core.inflight import drain
-
         left = await drain(min(max_wait, 600))
         LOGGER.info("drained for shutdown; {} tasks still running", left)
         return {"left": left}
@@ -155,11 +164,7 @@ def main() -> None:
         host=APP_CONFIG.host,
         port=APP_CONFIG.port,
         onebot_access_token=APP_CONFIG.onebot_access_token or None,
-        command_start={""},
-        command_sep={" "},
-        nickname=set(),
         log_level=LOG_CONFIG.level,
-        superusers={str(u) for u in APP_CONFIG.bootstrap_superusers},
         fastapi_reload=False,
         # FastAPI >= 0.142 adds its own OTLP exporters from OTEL_EXPORTER_OTLP_ENDPOINT at lifespan
         # startup, on top of setup_telemetry's: every span and metric was exported twice.
@@ -177,45 +182,18 @@ def main() -> None:
     driver.register_adapter(MilkyAdapter)
     app: FastAPI = nonebot.get_app()
 
-    from yggdrasil.core.telemetry import setup_telemetry, shutdown_telemetry
-    from yggdrasil.qq import hooks, milky_link
-
     setup_telemetry("yggdrasil-bot", app)
     hooks.install()
     milky_link.install()
     _register_gauges()
     _health_routes(app)
-    try:
-        from yggdrasil.admin import mount
-    except ImportError:
-        LOGGER.warning("admin dashboard module not available")
-    else:
-        mount(app)
+    mount(app)
+    panel.connect(build_api(panel.actor))
 
-    nonebot.load_plugin("yggdrasil.bot.plugin")
+    nonebot.load_plugin("yggdrasil.app.bot.plugin")
 
     @driver.on_startup
     async def _startup() -> None:
-        from pydantic_ai import Agent
-        from pydantic_ai.models.instrumented import InstrumentationSettings
-
-        from yggdrasil import runtime
-        from yggdrasil.agent.bridge import register_bridge
-        from yggdrasil.db.session import init_engine
-        from yggdrasil.execution import tokens
-        from yggdrasil.execution.record import fail_stale_running
-        from yggdrasil.gallery import collect as gallery_collect
-        from yggdrasil.ingest.writer import WRITER
-        from yggdrasil.moderation.review import expire_loop
-        from yggdrasil.pipeline.report import run_report
-        from yggdrasil.readiness import wait_for_dependencies
-        from yggdrasil.relay.server import start_relay
-        from yggdrasil.sandbox import manager
-        from yggdrasil.sandbox.jobs import runner
-        from yggdrasil.seed import seed_defaults
-        from yggdrasil.stickers import collect as sticker_collect
-        from yggdrasil.stickers.drop import deliver_forever
-
         init_engine(statement_timeout_ms=DB_CONFIG.bot_statement_timeout_ms)
         await wait_for_dependencies()
         await seed_defaults()
@@ -224,8 +202,8 @@ def main() -> None:
         snap = await runtime.load()
         WRITER.register_hook(sticker_collect.ingest_hook)
         WRITER.register_hook(gallery_collect.ingest_hook)
-        register_bridge()
-        runner().configure(report=run_report, bill=tokens.add)
+        runner().report = run_report
+        runner().bill = tokens.add
         Agent.instrument_all(
             InstrumentationSettings(
                 include_content=snap.settings().privacy.capture_llm_content, include_binary_content=False
@@ -245,16 +223,11 @@ def main() -> None:
         if manager().configured:
             # Background jobs: resumes whatever was running before this process started.
             _tasks.append(asyncio.create_task(runner().run_forever(), name="sandbox-jobs"))
-        await start_relay()  # after runtime.load: it routes by the snapshot's agent route
+        await start_relay(bridge_http.ROUTES)  # after runtime.load: it routes by the snapshot's agent route
         LOGGER.info("yggdrasil bot started on {}:{}", APP_CONFIG.host, APP_CONFIG.port)
 
     @driver.on_shutdown
     async def _shutdown() -> None:
-        from yggdrasil.db.session import dispose_engine
-        from yggdrasil.ingest.writer import WRITER
-        from yggdrasil.relay.server import stop_relay
-        from yggdrasil.sandbox.jobs import runner
-
         await stop_relay()
         for task in _tasks:
             task.cancel()

@@ -10,15 +10,15 @@ from tests.support.agent import run_ctx
 from tests.support.models import Respond
 from tests.support.qq import FakeQQ
 from tests.support.run import Script, resolved_model
-from yggdrasil.agent.budget import ToolBudget
-from yggdrasil.agent.deps import Deps
-from yggdrasil.agent.skills import draw, skills_for
-from yggdrasil.agent.tools import tools_for
-from yggdrasil.execution.runner import RunExecutor
-from yggdrasil.pipeline import plan
-from yggdrasil.pipeline.reply import build_reply_agent
-from yggdrasil.schema import BotReply, Section, SourceRef, reply_format
-from yggdrasil.settings import Settings
+from yggdrasil.core.schema import BotReply, Section, SourceRef, reply_format
+from yggdrasil.core.settings import Settings
+from yggdrasil.runs.agent.budget import ToolBudget
+from yggdrasil.runs.agent.deps import Deps
+from yggdrasil.runs.agent.skills import draw, skills_for
+from yggdrasil.runs.agent.tools import tools_for
+from yggdrasil.runs.execution.runner import RunExecutor
+from yggdrasil.runs.pipeline import plan
+from yggdrasil.runs.pipeline.reply import build_reply_agent
 
 RENDER = ["render_mermaid", "render_markdown", "render_html"]
 DONE = ToolCallPart("final_result", {"mode": "done"})

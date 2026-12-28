@@ -9,7 +9,7 @@ from typing import Any
 
 from PIL import Image, ImageDraw, ImageFont
 
-from yggdrasil.settings import Settings
+from yggdrasil.core.settings import Settings
 
 TECH, GAME = 10001, 10002
 GROUPS = {TECH: "示例技术群", GAME: "示例游戏群"}

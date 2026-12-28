@@ -33,26 +33,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { fmtTime } from "@/lib/format";
 
-const TASK_LABELS: Record<string, string> = {
-  chat: "对话",
-  tldr: "TL;DR",
-  translate: "链接卡片翻译",
-  quick_ack: "快速响应",
-  ops: "管理操作",
-  agent: "后台 agent",
-  vision: "看图",
-  sticker: "表情包打标",
-  moderation: "风险打分审核",
-  embedding: "向量",
-  image_embedding: "图片向量",
-  rerank: "重排",
-  memory_topic: "话题分段",
-  memory_glossary: "黑话词典",
-  memory_profile: "用户画像",
-  memory_digest: "每日摘要",
-  sticker_pick: "挑表情包",
-};
-
 export function RoutesPage() {
   const routes = useQuery(listRoutesOptions());
   const providers = useQuery(listProvidersOptions());
@@ -85,7 +65,7 @@ export function RoutesPage() {
               return (
                 <TableRow key={row.task}>
                   <TableCell>
-                    <div className="font-medium">{TASK_LABELS[row.task] ?? row.task}</div>
+                    <div className="font-medium">{row.label}</div>
                   </TableCell>
                   <TableCell>
                     {row.route ? (
@@ -193,7 +173,7 @@ function RouteDialog({
     <FormDialog
       open
       onOpenChange={(o) => !o && onClose()}
-      title={TASK_LABELS[row.task] ?? row.task}
+      title={row.label}
       description={
         image
           ? "画图用哪个 provider 的哪个模型（OpenRouter 的 /images 接口），参数原样放进请求体。"

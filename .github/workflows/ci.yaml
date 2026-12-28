@@ -212,7 +212,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=render
 
   # Browser service image (browser/Dockerfile: real Chrome for read_url's browser tier), only on browser-vX.Y.Z
-  # tags. Built from the repository root: it copies yggdrasil/browser and the SSRF guard.
+  # tags. Built from the repository root: it copies yggdrasil/tools/browser and the SSRF guard.
   browser:
     needs: check
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/browser-v')

@@ -14,10 +14,10 @@ import httpx
 from curl_cffi.requests.exceptions import RequestException as CurlRequestError
 from curl_cffi.requests.exceptions import Timeout as CurlTimeout
 
+from yggdrasil.core.errors import ToolError
 from yggdrasil.core.log import LOGGER
 from yggdrasil.core.telemetry import TRACER
 from yggdrasil.tools.docs import DOCUMENT_EXTS, decode_html, parse_document
-from yggdrasil.tools.errors import ToolError
 from yggdrasil.tools.post import Post
 from yggdrasil.tools.ssrf import GuardedResponse, check_url, guarded_client, impersonated_stream
 from yggdrasil.tools.web.adapters import adapter_for, card_reader, unhashed
@@ -51,38 +51,10 @@ _GONE_STATUSES = frozenset({404, 410})
 # Network timeouts apply to single reads, so a server that trickles bytes never trips them: each adapter call and
 # each page download gets at most this many request timeouts in all.
 _DEADLINE_TIMEOUTS = 3
-# Browser service engines, in escalation order (see yggdrasil.browser.service).
+# Browser service engines, in escalation order (see yggdrasil.tools.browser.service).
 _BROWSER_ENGINES = ("patchright", "nodriver")
 _CACHE_TTL = 600.0
 _CACHE_SIZE = 32
-_DOC_TYPES = (
-    "application/pdf",
-    "application/msword",
-    "application/vnd.ms-",
-    "application/vnd.openxmlformats-officedocument.",
-    "application/epub+zip",
-    "application/zip",
-    "application/json",
-    "application/x-ndjson",
-    "application/xml",
-    "application/yaml",
-    "application/x-yaml",
-    "application/toml",
-    "application/javascript",
-    "application/x-javascript",
-    "application/x-sh",
-    "text/plain",
-    "text/markdown",
-    "text/csv",
-    "text/tab-separated-values",
-    "text/xml",
-    "text/yaml",
-    "text/css",
-    "text/javascript",
-    "text/calendar",
-    "text/vtt",
-    "text/x-",
-)
 _HTML_TYPES = frozenset({"", "text/html", "application/xhtml+xml", "application/octet-stream"})
 # An HTML page by its first bytes, after an XML declaration and comments.
 _HTML_START_RE = re.compile(
@@ -139,7 +111,6 @@ async def read_url(
     if page > len(pages):
         raise ToolError(f"页码超出范围，共 {len(pages)} 页")
     return PageResult(
-        url=target,
         final_url=extracted.final_url,
         title=extracted.title,
         text=f"{note}\n\n{pages[0]}" if note and page == 1 else pages[page - 1],
@@ -349,14 +320,12 @@ async def _download(resp: GuardedResponse) -> _Body:
         raise ImageLink(str(resp.url))
     if ctype.startswith(("audio/", "video/")):
         raise ToolError("这是音视频文件链接，无法读取内容")
+    if ctype == "text/event-stream" or ctype.startswith("multipart/"):  # these may never end
+        raise ToolError(f"不支持的内容类型：{ctype}")
     json_type = ctype == "application/json" or ctype.endswith("+json")
     xml_type = ctype in ("application/xml", "text/xml") or ctype.endswith("+xml")
     is_json = json_type or _ext(filename) == ".json"
-    is_doc = _ext(filename) in DOCUMENT_EXTS or (
-        ctype not in _HTML_TYPES and (json_type or xml_type or ctype.startswith(_DOC_TYPES))
-    )
-    if not is_doc and ctype not in _HTML_TYPES:
-        raise ToolError(f"不支持的内容类型：{ctype}")
+    is_doc = _ext(filename) in DOCUMENT_EXTS or ctype not in _HTML_TYPES  # it may be a binary: the parser refuses those
     limit = MAX_DOC_BYTES if is_doc else MAX_HTML_BYTES
     declared = resp.headers.get("content-length", "")
     if is_doc and declared.isdigit() and int(declared) > limit:

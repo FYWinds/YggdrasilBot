@@ -5,6 +5,7 @@ attached whatever the reply names."""
 import base64
 import io
 import json
+from typing import Any
 
 import httpx
 import pytest
@@ -21,21 +22,21 @@ from tests.support.qq import FakeQQ
 from tests.support.routes import Routes
 from tests.support.run import Script, quiet_ports, resolved_model
 from tests.support.run import answer as one_section
-from yggdrasil.agent.deps import Deps, Handles
-from yggdrasil.agent.tools import images as image_tools
-from yggdrasil.agent.tools import tools_for
-from yggdrasil.agent.tools.attachments import view_image
-from yggdrasil.agent.tools.images import check_reply_images
-from yggdrasil.config import APP_CONFIG
-from yggdrasil.execution.runner import RunExecutor
-from yggdrasil.ingest.writer import IncomingMessage
-from yggdrasil.moderation.image import ImageVerdict
-from yggdrasil.pipeline import report
-from yggdrasil.pipeline.reply import run_reply
+from yggdrasil.core.config import APP_CONFIG
+from yggdrasil.core.schema import BotReply, Section
+from yggdrasil.core.settings import Settings
+from yggdrasil.domain.chat.writer import IncomingMessage
+from yggdrasil.domain.moderation.image import ImageVerdict
+from yggdrasil.domain.transcript.capture import entries
 from yggdrasil.qq.model import Login, Node, Sent
-from yggdrasil.schema import BotReply, Section
-from yggdrasil.settings import Settings
-from yggdrasil.transcript.capture import entries
+from yggdrasil.runs.agent.deps import Deps, Handles
+from yggdrasil.runs.agent.tools import images as image_tools
+from yggdrasil.runs.agent.tools import tools_for
+from yggdrasil.runs.agent.tools.attachments import view_image
+from yggdrasil.runs.agent.tools.images import check_reply_images
+from yggdrasil.runs.execution.runner import RunExecutor
+from yggdrasil.runs.pipeline import report
+from yggdrasil.runs.pipeline.reply import run_reply
 
 pytestmark = pytest.mark.usefixtures("kept_pictures")
 
@@ -149,7 +150,7 @@ async def test_only_named_renders_go_out_each_right_after_its_section(
 async def test_chat_pictures_can_be_embedded_and_are_moderated(monkeypatch: pytest.MonkeyPatch) -> None:
     checked: list[bytes] = []
 
-    async def check(blob: bytes) -> ImageVerdict:
+    async def check(blob: bytes, *_: Any) -> ImageVerdict:
         checked.append(blob)
         return ImageVerdict(blob != png("black"), "gore", "vision-model", 10, 2)
 
@@ -167,7 +168,7 @@ async def test_chat_pictures_can_be_embedded_and_are_moderated(monkeypatch: pyte
 async def test_renders_are_not_screened_when_the_group_moderates_output(monkeypatch: pytest.MonkeyPatch) -> None:
     checked: list[bytes] = []
 
-    async def no_vision_route(blob: bytes) -> ImageVerdict:  # moderation fails closed
+    async def no_vision_route(blob: bytes, *_: Any) -> ImageVerdict:  # moderation fails closed
         checked.append(blob)
         return ImageVerdict(False, "error")
 
@@ -257,16 +258,16 @@ async def test_tldr_cannot_answer_plain() -> None:
     assert run.nodes()[0] == "总结"
 
 
-def test_only_images_each_once_may_be_named() -> None:
+async def test_only_images_each_once_may_be_named() -> None:
     ctx = run_ctx()
     ctx.deps.handles.add("image", {"url": CAT})
     ctx.deps.handles.add("forward", {"forward_id": "f1"})
     with pytest.raises(ModelRetry, match="不是图片"):
-        check_reply_images(ctx, BotReply(mode="forward", sections=[Section(content="x", images=["fwd#1"])]))
+        await check_reply_images(ctx, BotReply(mode="forward", sections=[Section(content="x", images=["fwd#1"])]))
     twice = [Section(content="x", images=["img#1"]), Section(content="y", images=[" img#1"])]
     with pytest.raises(ModelRetry, match="不止一次"):
-        check_reply_images(ctx, BotReply(mode="forward", sections=twice))
-    named = check_reply_images(ctx, BotReply(mode="forward", sections=[Section(content="x", images=[" img#1 "])]))
+        await check_reply_images(ctx, BotReply(mode="forward", sections=twice))
+    named = await check_reply_images(ctx, BotReply(mode="forward", sections=[Section(content="x", images=[" img#1 "])]))
     assert named.sections[0].images == ["img#1"]
 
 
@@ -290,7 +291,7 @@ async def test_a_tall_screenshot_goes_out_at_its_own_size_and_is_moderated_at_th
     # moderation model was the one sent.
     moderated: list[tuple[int, int]] = []
 
-    async def check(blob: bytes) -> ImageVerdict:
+    async def check(blob: bytes, *_: Any) -> ImageVerdict:
         with Image.open(io.BytesIO(blob)) as img:
             moderated.append(img.size)
         return ImageVerdict(True, "", "vision-model", 10, 2)

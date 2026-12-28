@@ -3,7 +3,7 @@
 import time
 from typing import Any
 
-from yggdrasil.sandbox.jobs import Job
+from yggdrasil.domain.jobs.runner import Job
 
 
 def job(group_id: int, **fields: Any) -> Job:

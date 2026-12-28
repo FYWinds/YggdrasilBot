@@ -1,7 +1,7 @@
+from yggdrasil.core.runtime import ProviderInfo
 from yggdrasil.llm.catalog import ModelCaps
 from yggdrasil.llm.registry import display_name
 from yggdrasil.llm.streaming import RequestStat, RunStats
-from yggdrasil.runtime import ProviderInfo
 
 
 def _provider(caps: dict[str, ModelCaps]) -> ProviderInfo:

@@ -10,7 +10,8 @@ from typing import Any
 import pytest
 
 from tests.sandbox.local_rpc import LocalRpc, fake_env
-from yggdrasil.sandbox import SandboxToolError, omp
+from yggdrasil.domain.jobs import omp
+from yggdrasil.sandbox import SandboxToolError
 from yggdrasil.sandbox.backend import UNKNOWN_OUTCOME
 
 

@@ -14,18 +14,18 @@ from pydantic_ai.models.function import AgentInfo
 from tests.support.groups import fresh_group
 from tests.support.qq import FakeQQ, incoming
 from tests.support.run import Script, quiet_ports
-from yggdrasil.config import APP_CONFIG
-from yggdrasil.delivery import send
-from yggdrasil.ingest.normalize import card_text, normalize
-from yggdrasil.linkcard import card, content
-from yggdrasil.linkcard import run as linkcard
-from yggdrasil.media import gif
+from yggdrasil.core.config import APP_CONFIG
+from yggdrasil.core.runtime import Snapshot
+from yggdrasil.core.settings import Settings
+from yggdrasil.domain.delivery import send
+from yggdrasil.domain.media import gif
+from yggdrasil.domain.triggers.index import Resolved
 from yggdrasil.qq import segments as seg
 from yggdrasil.qq.model import Login, Message, Sender
-from yggdrasil.runtime import Snapshot
-from yggdrasil.settings import Settings
+from yggdrasil.qq.normalize import card_text, normalize
+from yggdrasil.runs.linkcard import card, content
+from yggdrasil.runs.linkcard import run as linkcard
 from yggdrasil.tools.post import Block, Media, Post
-from yggdrasil.triggers.index import Resolved
 
 GROUP, SELF, ALICE = fresh_group(), 10001, 20001
 LINK = "https://x.com/tristan/status/2114311011561812476"
@@ -83,7 +83,11 @@ def sent(monkeypatch: pytest.MonkeyPatch, snapshot: Callable[..., Snapshot]) -> 
     monkeypatch.setattr(linkcard, "render", render)
     monkeypatch.setattr(gif, "from_video", lambda _data, _max_bytes: b"GIF89a")
     monkeypatch.setattr(send, "keep_pictures", keep_pictures)
-    monkeypatch.setattr(send, "record_self", lambda *args: out.recorded.append(args[-1]))
+
+    async def record(*args: Any) -> None:
+        out.recorded.append(args[-1])
+
+    monkeypatch.setattr(send, "record_self", record)
     return out
 
 

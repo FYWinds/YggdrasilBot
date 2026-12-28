@@ -6,11 +6,10 @@ import httpx
 import pytest
 
 from tests.support.routes import Routes
-from yggdrasil.tools import x
-from yggdrasil.tools.errors import ToolError
+from yggdrasil.core.errors import ToolError
 from yggdrasil.tools.post import Block, Media, Post
-from yggdrasil.tools.web import card_target, read_post
-from yggdrasil.tools.web.adapters.x_post import card_post
+from yggdrasil.tools.web.adapters import card_target
+from yggdrasil.tools.web.fetch import read_post
 
 
 def shown(post: Post) -> dict[str, str]:
@@ -189,12 +188,13 @@ async def test_youtube_cover_length_and_counts(web_page: Routes) -> None:
     assert shown(post) == {"播放": "18.5亿", "赞": "1960万"}
 
 
-def test_an_x_conversation_is_split_around_the_post() -> None:
-    post = x.Post(id="100", author="A", handle="a", text="here", quotes=0)
-    post.thread = [x.Post(id=n, author="A", handle="a", text=n) for n in ("9", "50", "101")]
-    card = card_post(post)
+async def test_an_x_conversation_is_split_around_the_post(web_page: Routes) -> None:
+    posts = [{"type": "status", "id": n, "text": n, "quotes": 0} for n in ("9", "50", "100", "101")]
+    web_page.answers["api.fxtwitter.com"] = httpx.Response(200, json={"code": 200, "status": posts[2], "thread": posts})
+    card = await read_post("https://x.com/a/status/100")
     assert [p.blocks[0].text for p in card.above] == ["9", "50"]  # by number, not by spelling
-    assert (card.more_below, shown(card)) == (1, {"引用": "0"})
+    assert [p.blocks[0].text for p in card.below] == ["101"]
+    assert shown(card) == {"引用": "0"}
 
 
 @pytest.mark.parametrize(

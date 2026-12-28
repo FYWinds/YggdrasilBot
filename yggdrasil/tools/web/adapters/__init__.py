@@ -140,6 +140,3 @@ def unhashed(url: str) -> str:
         return str(base.copy_with(raw_path=("/" + quote(route, safe="/?&=%:@,+;")).encode())) + mark + fragment
     except (httpx.InvalidURL, UnicodeError):
         return url
-
-
-__all__ = ["adapter_for", "card_reader", "card_target", "unhashed"]

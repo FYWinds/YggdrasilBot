@@ -1,11 +1,11 @@
 import math
 from types import SimpleNamespace
 
-from yggdrasil.delivery.forward import build_nodes, split_text, strip_markdown
-from yggdrasil.moderation.guard import decide_action, parse_verdict, score_from_logprobs
+from yggdrasil.core.schema import BotReply, Section, SourceRef
+from yggdrasil.core.settings import InteractionSettings, ModerationCategoryRule, ModerationSettings
+from yggdrasil.domain.delivery.forward import build_nodes, split_text, strip_markdown
+from yggdrasil.domain.moderation.guard import decide_action, parse_verdict, score_from_logprobs
 from yggdrasil.qq.model import Node
-from yggdrasil.schema import BotReply, Section, SourceRef
-from yggdrasil.settings import InteractionSettings, ModerationCategoryRule, ModerationSettings
 
 
 def tok(token: str, alts: dict[str, float]) -> SimpleNamespace:

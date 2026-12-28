@@ -14,18 +14,21 @@ from tests.support.agent import run_ctx
 from tests.support.groups import fresh_group
 from tests.support.qq import FakeQQ, incoming
 from tests.support.run import CHAT, Script, answer, quiet_ports
-from yggdrasil import runtime
-from yggdrasil.agent.deps import Deps, OpsState, QuotedMessage
-from yggdrasil.agent.skills import SKILLS, skill_names
-from yggdrasil.agent.tools import ALL_TOOLS, action_tools
-from yggdrasil.agent.tools import sandbox as sandbox_tools
-from yggdrasil.db.models import Ban, CommandTrigger
-from yggdrasil.db.session import get_session
-from yggdrasil.kv import redis_client
-from yggdrasil.ops import panel
-from yggdrasil.ops import skill as ops_skill
-from yggdrasil.ops import tools as ops_tools
-from yggdrasil.ops.tools import (
+from yggdrasil.core import runtime
+from yggdrasil.core.db.models import Ban, CommandTrigger
+from yggdrasil.core.db.session import get_session
+from yggdrasil.core.kv import redis_client
+from yggdrasil.core.settings import Settings
+from yggdrasil.qq import segments as seg
+from yggdrasil.qq.model import Login, Message, Sender
+from yggdrasil.runs.agent.deps import Deps, OpsState, QuotedMessage
+from yggdrasil.runs.agent.skills import SKILLS, skill_names
+from yggdrasil.runs.agent.tools import ALL_TOOLS, action_tools
+from yggdrasil.runs.agent.tools import sandbox as sandbox_tools
+from yggdrasil.runs.ops import panel
+from yggdrasil.runs.ops import skill as ops_skill
+from yggdrasil.runs.ops import tools as ops_tools
+from yggdrasil.runs.ops.tools import (
     TriggerSpec,
     api_call,
     ban_user,
@@ -37,10 +40,7 @@ from yggdrasil.ops.tools import (
     unban_user,
     undo_last_change,
 )
-from yggdrasil.pipeline import invoke
-from yggdrasil.qq import segments as seg
-from yggdrasil.qq.model import Login, Message, Sender
-from yggdrasil.settings import Settings
+from yggdrasil.runs.pipeline import invoke
 
 GROUP, OWNER, MEMBER, BOT = fresh_group(), 39101, 39102, 10002
 

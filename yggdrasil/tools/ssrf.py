@@ -30,7 +30,7 @@ import certifi
 import httpcore
 import httpx
 
-from yggdrasil.tools.errors import ToolError
+from yggdrasil.core.errors import ToolError
 
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 
@@ -173,7 +173,7 @@ def _vet_static(parsed: httpx.URL) -> tuple[httpx.URL, str, IPAddress | None]:
     return parsed.copy_with(fragment=None), host, None
 
 
-async def resolve_public(host: str, port: int, *, dns_timeout: float | None = _DNS_TIMEOUT) -> list[IPAddress]:
+async def resolve_public(host: str, port: int, *, dns_timeout: float = _DNS_TIMEOUT) -> list[IPAddress]:
     """Resolve ``host`` and return its addresses; raise if any of them is not public."""
     ip = _literal_ip(host.strip("[]"))
     if ip is not None:
@@ -187,18 +187,14 @@ async def resolve_public(host: str, port: int, *, dns_timeout: float | None = _D
     return addrs
 
 
-async def _resolve(host: str, port: int, dns_timeout: float | None) -> list[IPAddress]:
+async def _resolve(host: str, port: int, dns_timeout: float) -> list[IPAddress]:
     loop = asyncio.get_running_loop()
     try:
         async with asyncio.timeout(dns_timeout):
             infos = await loop.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except (OSError, TimeoutError, UnicodeError) as exc:
         raise ToolError(f"无法解析域名 {host}") from exc
-    return _unique(ipaddress.ip_address(str(info[4][0]).split("%", 1)[0]) for info in infos)
-
-
-def _unique(addrs: Iterable[IPAddress]) -> list[IPAddress]:
-    return list(dict.fromkeys(addrs))
+    return list(dict.fromkeys(ipaddress.ip_address(str(info[4][0]).split("%", 1)[0]) for info in infos))
 
 
 async def check_url(url: str) -> str:
@@ -239,30 +235,17 @@ class _GuardedBackend(httpcore.AsyncNetworkBackend):
         assert error is not None
         raise error
 
-    async def connect_unix_socket(
-        self,
-        path: str,
-        timeout: float | None = None,  # noqa: ASYNC109 - httpcore backend interface
-        socket_options: Iterable[httpcore.SOCKET_OPTION] | None = None,
-    ) -> httpcore.AsyncNetworkStream:
-        raise ToolError("不允许访问本地套接字")
-
-    async def sleep(self, seconds: float) -> None:
-        await self._inner.sleep(seconds)
-
 
 class GuardedTransport(httpx.AsyncHTTPTransport):
     """httpx transport that vets every request URL and pins vetted IPs at connect time."""
 
     def __init__(self) -> None:
-        limits = httpx.Limits(max_connections=20, max_keepalive_connections=5)
-        super().__init__(trust_env=False, limits=limits)
-        # httpx does not expose ``network_backend``; swap the pool it built for an equivalent guarded one.
+        # httpx's own ``__init__`` only builds this pool, and has no way to pass it a ``network_backend``.
         self._pool = httpcore.AsyncConnectionPool(
             ssl_context=ssl.create_default_context(cafile=certifi.where()),
-            max_connections=limits.max_connections,
-            max_keepalive_connections=limits.max_keepalive_connections,
-            keepalive_expiry=limits.keepalive_expiry,
+            max_connections=20,
+            max_keepalive_connections=5,
+            keepalive_expiry=5,
             network_backend=_GuardedBackend(),
         )
 

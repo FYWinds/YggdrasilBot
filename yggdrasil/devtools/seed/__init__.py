@@ -19,7 +19,8 @@ from uuid import UUID
 
 from sqlalchemy import delete, or_, select
 
-from yggdrasil.db.models import (
+from yggdrasil.app.admin import build_api
+from yggdrasil.core.db.models import (
     BotEvent,
     ChatImage,
     DailyDigest,
@@ -44,7 +45,8 @@ from yggdrasil.db.models import (
     UserProfile,
     UserProfileFact,
 )
-from yggdrasil.db.session import get_session
+from yggdrasil.core.db.session import get_session
+from yggdrasil.core.kv import redis_client
 from yggdrasil.devtools.seed.chat import GAME_CHAT, TECH_CHAT, insert_chat
 from yggdrasil.devtools.seed.data import (
     FLAG_PREFIX,
@@ -71,9 +73,10 @@ from yggdrasil.devtools.seed.tables import (
     add_sticker_drops,
     add_stickers,
 )
-from yggdrasil.kv import redis_client
-from yggdrasil.sandbox.job_model import ACTIVE_KEY, events_key, group_key, job_key, running_key
-from yggdrasil.transcript.notes import blob_id
+from yggdrasil.domain.jobs.model import ACTIVE_KEY, events_key, group_key, running_key
+from yggdrasil.domain.transcript.notes import blob_id
+from yggdrasil.runs.ops import panel
+from yggdrasil.sandbox.state import job_key
 
 
 async def reset() -> None:
@@ -119,6 +122,7 @@ async def reset() -> None:
 
 
 async def seed() -> None:
+    panel.connect(build_api(panel.actor))  # the ops prompt lists what the console can do
     await reset()
     await add_base()
     chats = {TECH: await insert_chat(TECH, TECH_CHAT, 5_000_000), GAME: await insert_chat(GAME, GAME_CHAT, 6_000_000)}

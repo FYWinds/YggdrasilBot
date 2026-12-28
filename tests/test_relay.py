@@ -10,12 +10,12 @@ import httpx
 import pytest
 
 from tests.support.routes import Routes
-from yggdrasil.config import APP_CONFIG
+from yggdrasil.core.config import APP_CONFIG
+from yggdrasil.core.runtime import ProviderInfo, Route, Snapshot
 from yggdrasil.llm.catalog import ModelCaps
-from yggdrasil.relay import grants, issue_token, relay_models, relay_url, relay_usage, revoke_token
-from yggdrasil.relay.grants import authenticate, pending_key, token_key
-from yggdrasil.relay.server import Relay, start_relay, stop_relay
-from yggdrasil.runtime import ProviderInfo, Route, Snapshot
+from yggdrasil.llm.relay import grants, issue_token, relay_models, relay_url, relay_usage, revoke_token
+from yggdrasil.llm.relay.grants import authenticate, pending_key, token_key
+from yggdrasil.llm.relay.server import Relay, start_relay, stop_relay
 
 REAL_KEY = "sk-real-provider-key"
 MODEL = "claude-opus-5-5"
@@ -79,7 +79,7 @@ def upstream() -> Routes:
 @pytest.fixture
 async def client(upstream: Routes) -> AsyncIterator[httpx.AsyncClient]:
     async with upstream.client() as http:
-        app = Relay(http).app()
+        app = Relay(http).app([])
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://relay.test") as c:
             yield c
 
@@ -207,9 +207,8 @@ async def test_stream_passes_through_and_usage_is_recorded(client: httpx.AsyncCl
         received = b"".join([chunk async for chunk in r.aiter_bytes()])
     assert received == SSE
 
-    assert await relay_usage("job1") == grants.RelayUsage(
-        requests=1, input_tokens=420, cached_tokens=300, output_tokens=42
-    )
+    used = {"requests": 1, "input_tokens": 420, "cached_tokens": 300, "output_tokens": 42}
+    assert await relay_usage("job1") == used
 
     (sent,) = upstream.seen
     assert str(sent.url) == "https://gw.example.com/v1/messages"
@@ -237,7 +236,8 @@ async def test_non_streaming_usage_is_recorded(client: httpx.AsyncClient, upstre
     assert r.status_code == 200
     assert r.json() == message
     assert upstream.seen[0].headers["anthropic-version"] == "2023-06-01"  # default when the client sent none
-    assert await relay_usage("job1") == grants.RelayUsage(requests=1, input_tokens=10, cached_tokens=3, output_tokens=5)
+    used = {"requests": 1, "input_tokens": 10, "cached_tokens": 3, "output_tokens": 5}
+    assert await relay_usage("job1") == used
 
 
 async def test_primary_failure_falls_back_with_the_fallback_model(client: httpx.AsyncClient, upstream: Routes) -> None:
@@ -265,7 +265,7 @@ async def test_upstream_client_errors_pass_through_unaccounted(
     r = await client.post("/v1/messages", json={"model": MODEL, "messages": []}, headers={"x-api-key": token})
     assert (r.status_code, r.json()) == (400, err)
     assert len(upstream.seen) == 1  # a 400 is not retried on the fallback
-    assert (await relay_usage("job1")).requests == 0
+    assert (await relay_usage("job1"))["requests"] == 0
     assert await fake_redis.hgetall(pending_key("job1")) == {}  # pyright: ignore[reportGeneralTypeIssues]
 
 
@@ -310,7 +310,7 @@ async def test_parallel_requests_cannot_overrun_the_output_budget(
     assert sorted(r.status_code for r in responses) == [200, 200, 429]
     # The second request was clamped to what the first one's reservation left.
     assert sorted(json.loads(r.content)["max_tokens"] for r in upstream.seen) == [20, 80]
-    assert (await relay_usage("job1")).output_tokens == 100
+    assert (await relay_usage("job1"))["output_tokens"] == 100
     assert await fake_redis.hgetall(pending_key("job1")) == {}  # pyright: ignore[reportGeneralTypeIssues]
 
 
@@ -362,7 +362,7 @@ async def test_stream_cut_before_message_delta_charges_an_estimate(client: httpx
     )
     assert r.content == cut
     # 2 + 600 + 298 generated characters → 300 tokens, though message_start only reported 1.
-    assert (await relay_usage("job1")).output_tokens == 300
+    assert (await relay_usage("job1"))["output_tokens"] == 300
 
 
 async def test_a_stream_cut_after_message_start_charges_what_it_reported(
@@ -377,7 +377,7 @@ async def test_a_stream_cut_after_message_start_charges_what_it_reported(
         "/v1/messages", json={"model": MODEL, "stream": True, "messages": []}, headers={"x-api-key": token}
     )
     assert r.content == cut
-    assert (await relay_usage("job1")).output_tokens == 1  # nothing generated yet: message_start's own count
+    assert (await relay_usage("job1"))["output_tokens"] == 1  # nothing generated yet: message_start's own count
 
 
 def _free_port() -> int:
@@ -403,7 +403,7 @@ async def test_relay_server_serves_without_touching_shared_logging(relay_config:
     before = [(lg.handlers[:], lg.propagate, lg.level, lg.filters[:]) for lg in loggers]
     try:
         assert relay_url() is None  # configured but not serving yet
-        await start_relay()
+        await start_relay([])
         assert relay_url() == "http://10.0.0.1:8090"
         async with httpx.AsyncClient() as http:
             r = await http.get(f"http://127.0.0.1:{relay_config}/v1/models")
@@ -419,7 +419,7 @@ async def test_relay_that_cannot_bind_stays_disabled(relay_config: int) -> None:
     with socket.socket() as taken:
         taken.bind(("127.0.0.1", relay_config))
         taken.listen()
-        await start_relay()  # logs, doesn't raise or exit
+        await start_relay([])  # logs, doesn't raise or exit
         assert relay_url() is None
         await stop_relay()
 
@@ -427,7 +427,7 @@ async def test_relay_that_cannot_bind_stays_disabled(relay_config: int) -> None:
 async def test_messages_refuses_oversized_body_declared_and_streamed(
     client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from yggdrasil.relay import server as relay_server
+    from yggdrasil.llm.relay import server as relay_server
 
     monkeypatch.setattr(relay_server, "MAX_BODY_BYTES", 256)
     token = await _token()

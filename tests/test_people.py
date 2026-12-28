@@ -6,16 +6,16 @@ import pytest
 
 from tests.support.qq import incoming
 from tests.support.run import without_database
-from yggdrasil.agent import context
-from yggdrasil.agent.deps import Handles
-from yggdrasil.memory import search
-from yggdrasil.memory.search import MessageView
-from yggdrasil.people import People, label, mentioned_ids, self_label
+from yggdrasil.core.settings import ContextSettings, Settings
+from yggdrasil.domain.chat import history as stored
+from yggdrasil.domain.chat.history import MessageView
+from yggdrasil.domain.chat.people import People, label, mentioned_ids, self_label
+from yggdrasil.domain.triggers.index import Resolved
 from yggdrasil.qq import segments as seg
 from yggdrasil.qq.model import Incoming, Message, Sender
 from yggdrasil.qq.segments import Segment
-from yggdrasil.settings import ContextSettings, Settings
-from yggdrasil.triggers.index import Resolved
+from yggdrasil.runs.agent import context
+from yggdrasil.runs.agent.deps import Handles
 
 SELF = 1000000001
 FRIEND = 1000000002
@@ -110,7 +110,7 @@ async def test_context_display_lists_only_the_recent_messages_the_prompt_kept(
     async def recent_messages(*_: Any, **__: Any) -> list[MessageView]:
         return recent
 
-    monkeypatch.setattr(search, "recent_messages", recent_messages)
+    monkeypatch.setattr(stored, "recent_messages", recent_messages)
     settings = Settings(context=ContextSettings(max_context_chars=1000))
     ctx = await _context(_event("问个问题"), "chat", settings=settings)
     shown = [m.id for m in recent if f"] #{m.id} " in ctx.prompt]
@@ -129,7 +129,7 @@ async def test_a_bare_tldr_gets_the_recent_chat_as_its_target(offline: None, mon
     async def recent_messages(*_: Any, **__: Any) -> list[MessageView]:
         return [forward]
 
-    monkeypatch.setattr(search, "recent_messages", recent_messages)
+    monkeypatch.setattr(stored, "recent_messages", recent_messages)
     bare = await _context(_event("tldr"), "tldr")
     assert "#68950 小红(10001): [合并转发] (fwd#1)" in bare.prompt
     assert "目标是「最近群聊」里请求之前的内容" in bare.prompt
@@ -179,7 +179,7 @@ async def test_a_quoted_reply_brings_the_message_it_replies_to(offline: None, mo
     async def find_by_qq_id(_group_id: int, qq_message_id: int) -> MessageView | None:
         return rows.get(qq_message_id)
 
-    monkeypatch.setattr(search, "find_by_qq_id", find_by_qq_id)
+    monkeypatch.setattr(stored, "find_by_qq_id", find_by_qq_id)
     reply = Message(2, 100, Sender(FRIEND, "阿明"), int(t0.timestamp()), remark_segs)
     event = _event([seg.reply(2), seg.mention(SELF), seg.text(" tldr")], reply)
     ctx = await _context(event, "tldr")
@@ -213,8 +213,8 @@ async def test_recent_chat_shows_who_replies_to_what(offline: None, monkeypatch:
         looked_up.append(set(ids))
         return {300: older}
 
-    monkeypatch.setattr(search, "recent_messages", recent_messages)
-    monkeypatch.setattr(search, "find_by_qq_ids", find_by_qq_ids)
+    monkeypatch.setattr(stored, "recent_messages", recent_messages)
+    monkeypatch.setattr(stored, "find_by_qq_ids", find_by_qq_ids)
     ctx = await _context(_event("问个问题"), "chat")
     assert "#86423 耶梦加得(你): [合并转发:sudo-rs 不兼容] (fwd#1)" in ctx.prompt
     assert "#86426 老王(10002) 回复 #86423 耶梦加得(你): 呃呃" in ctx.prompt
@@ -237,7 +237,7 @@ async def test_a_follow_up_prompt_has_only_the_chat_since_the_answer(
         asked.append((after_id, since))
         return [answer, aside, trigger_row, later]
 
-    monkeypatch.setattr(search, "messages_after", messages_after)
+    monkeypatch.setattr(stored, "messages_after", messages_after)
     handles = Handles()
     handles.add("forward", {"forward_id": "res-1"})
     handles.add("image", {"ref": "old.png"})

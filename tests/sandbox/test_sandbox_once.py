@@ -9,11 +9,11 @@ import pytest
 from tests.sandbox.helpers import Executed, FakeChannel, FakeStub
 from tests.sandbox.helpers import direct_workspace as workspace
 from tests.support.agent import run_ctx
-from yggdrasil.agent.tools.sandbox import sh
+from yggdrasil.core.settings import Settings
+from yggdrasil.runs.agent.tools.sandbox import sh
 from yggdrasil.sandbox import SandboxToolError
 from yggdrasil.sandbox import backend as backend_mod
 from yggdrasil.sandbox.backend import UNKNOWN_OUTCOME
-from yggdrasil.settings import Settings
 
 
 def drops(_argv: list[str]) -> Executed:

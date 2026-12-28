@@ -344,7 +344,7 @@ Everything that changes at runtime lives in the database and takes effect immedi
 
 ## 6. Configuration reference
 
-Environment variables (`yggdrasil/config.py` has the authoritative list):
+Environment variables (`yggdrasil/core/config.py` has the authoritative list):
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -377,8 +377,8 @@ Processes (one image, `ghcr.io/<you>/yggdrasil-bot`):
 | Role | Command | Replicas |
 |---|---|---|
 | bot (default) | `python -m yggdrasil` | exactly 1: it owns the QQ connection |
-| worker | `taskiq worker yggdrasil.worker.broker:broker yggdrasil.worker.tasks` | 1 or more; each scheduled job locks per group |
-| scheduler | `taskiq scheduler yggdrasil.worker.broker:scheduler yggdrasil.worker.tasks` | exactly 1 |
+| worker | `taskiq worker yggdrasil.app.worker.broker:broker yggdrasil.app.worker.tasks` | 1 or more; each scheduled job locks per group |
+| scheduler | `taskiq scheduler yggdrasil.app.worker.broker:scheduler yggdrasil.app.worker.tasks` | exactly 1 |
 | migration | `alembic upgrade head` | Job |
 
 Bot endpoints on port 8080: `/onebot/v11/ws` (SnowLuma's reverse WebSocket; never expose it), `/` (dashboard),
