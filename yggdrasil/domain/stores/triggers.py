@@ -127,9 +127,12 @@ async def get_trigger(trigger_id: int) -> TriggerIn:
         return TriggerIn.model_validate(t, from_attributes=True)
 
 
-async def create_trigger(body: TriggerIn, actor: str) -> TriggerOut:
+async def create_trigger(body: TriggerIn, actor: str, *, restore_id: int | None = None) -> TriggerOut:
+    """``restore_id``: the id a deleted rule had, so that what refers to it finds it again."""
     async with audited_write(actor, "trigger", "create", reload=True) as c:
         t = CommandTrigger()
+        if restore_id is not None:
+            t.id = restore_id
         _apply(t, body)
         c.session.add(t)
         await c.session.flush()

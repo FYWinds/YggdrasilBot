@@ -420,7 +420,8 @@ async def delete_trigger(ctx: RunContext[Deps], trigger_id: int) -> str:
     """删除一条触发规则。"""
     prev = (await triggers_store.get_trigger(trigger_id)).model_dump()
     await triggers_store.delete_trigger(trigger_id, ctx.deps.actor)
-    await _push_undo(ctx.deps, f"删除规则 {trigger_id}", {"kind": "trigger", "id": None, "prev": prev})
+    step = {"kind": "trigger", "id": None, "restore_id": trigger_id, "prev": prev}
+    await _push_undo(ctx.deps, f"删除规则 {trigger_id}", step)
     return f"规则 {trigger_id} 已删除"
 
 
@@ -481,7 +482,10 @@ async def undo_last_change(ctx: RunContext[Deps], expected_label: str | None = N
         if step["prev"] is None:
             await triggers_store.delete_trigger(step["id"], actor)
         elif step["id"] is None:
-            await triggers_store.create_trigger(triggers_store.TriggerIn(**step["prev"]), actor)
+            # Under its old id: the earlier steps of the stack name it.
+            await triggers_store.create_trigger(
+                triggers_store.TriggerIn(**step["prev"]), actor, restore_id=step.get("restore_id")
+            )
         else:
             await triggers_store.update_trigger(step["id"], triggers_store.TriggerIn(**step["prev"]), actor)
     elif kind == "route":

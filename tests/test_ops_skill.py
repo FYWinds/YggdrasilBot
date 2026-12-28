@@ -35,6 +35,7 @@ from yggdrasil.runs.ops.tools import (
     chat_tools,
     confirm_pending,
     decide_review,
+    delete_trigger,
     qq_api,
     save_trigger,
     unban_user,
@@ -143,6 +144,27 @@ async def test_an_undo_that_failed_can_be_tried_again(monkeypatch: pytest.Monkey
     ctx = run_ctx(group_id=None, user_id=OWNER, task="ops", ops=OpsState())
     assert "db write failed" in await undo_last_change(ctx)
     assert await redis_client().lrange(key, 0, -1) == [entry]  # pyright: ignore[reportGeneralTypeIssues]
+
+
+@pytest.mark.db
+async def test_changes_before_a_rules_deletion_can_still_be_undone() -> None:
+    ctx = run_ctx(group_id=None, user_id=OWNER, task="ops", ops=OpsState())
+    rule = {"handler": "chat", "scope": "group", "group_id": GROUP, "match_type": "keyword_prefix"}
+
+    async def patterns() -> list[list[str]]:
+        async with get_session() as s:
+            return [t.patterns for t in await s.scalars(select(CommandTrigger).where(CommandTrigger.group_id == GROUP))]
+
+    assert "已保存" in await save_trigger(ctx, TriggerSpec.model_validate(rule | {"patterns": ["before"]}))
+    async with get_session() as s:
+        rule_id = await s.scalar(select(CommandTrigger.id).where(CommandTrigger.group_id == GROUP))
+    assert rule_id is not None
+    assert "已保存" in await save_trigger(ctx, TriggerSpec.model_validate(rule | {"patterns": ["after"]}), rule_id)
+    assert "已删除" in await delete_trigger(ctx, rule_id)
+
+    for left in ([["after"]], [["before"]], []):
+        assert "已撤销" in await undo_last_change(ctx)
+        assert await patterns() == left
 
 
 async def test_nobody_else_can_run_them() -> None:
