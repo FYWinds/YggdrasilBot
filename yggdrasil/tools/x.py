@@ -527,8 +527,8 @@ def _body_lines(post: Post, *, image_no: int) -> list[str]:
         lines += ["", f"文章《{post.article_title}》：" if post.article_title else "文章：", post.article_text]
     if post.poll:
         total = sum(votes for _, votes in post.poll)
-        lines += ["", f"投票（共 {_count(total)} 票）："]
-        lines += [f"- {label}：{_count(votes)}" for label, votes in post.poll]
+        lines += ["", f"投票（共 {count(total)} 票）："]
+        lines += [f"- {label}：{count(votes)}" for label, votes in post.poll]
     if post.media:
         lines += ["", "附件："]
         for i, m in enumerate(post.media, image_no):
@@ -595,10 +595,10 @@ def stats(post: Post) -> str:
         ("回复", post.replies),
         ("浏览", post.views),
     )
-    return " · ".join(f"{label} {_count(v)}" for label, v in counters if v is not None)
+    return " · ".join(f"{label} {count(v)}" for label, v in counters if v is not None)
 
 
-def _count(value: int) -> str:
+def count(value: int) -> str:
     if value >= 100_000_000:
         return f"{value / 100_000_000:.1f}亿"
     if value >= 10_000:

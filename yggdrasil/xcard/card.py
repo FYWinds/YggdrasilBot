@@ -91,7 +91,7 @@ def _clock(seconds: float) -> str:
     return f"{minutes}:{rest:02d}"
 
 
-_env.filters |= {"src": _src, "marked": _marked, "clock": _clock, "stats": x.stats, "when": x.when}
+_env.filters |= {"src": _src, "marked": _marked, "clock": _clock, "count": x.count, "when": x.when}
 
 
 def page(content: Content, pictures: Pictures, bot_name: str) -> str:
