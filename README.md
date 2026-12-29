@@ -23,6 +23,11 @@ Linux workspace. All of it is configured live from a web dashboard.
 
 ---
 
+## Sponsors
+
+**[NearToken](https://neartoken.cc)** sponsors YggdrasilBot. It is a unified AI API gateway: one OpenAI-compatible
+API key for the models of many providers.
+
 ## Features
 
 ### Conversation
@@ -354,11 +359,6 @@ Each image is released by its own git tag; one commit may carry several:
 | `sandbox-vX.Y.Z` | `yggdrasil-sandbox:vX.Y.Z` |
 | `render-vX.Y.Z` | `yggdrasil-render:vX.Y.Z` |
 | `browser-vX.Y.Z` | `yggdrasil-browser:vX.Y.Z` |
-
-## Sponsors
-
-**[NearToken](https://neartoken.cc)** sponsors YggdrasilBot. It is a unified AI API gateway: one OpenAI-compatible
-API key for the models of many providers.
 
 ## Acknowledgements
 
