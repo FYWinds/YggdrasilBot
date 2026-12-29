@@ -15,8 +15,8 @@ from yggdrasil.domain.gallery import TASK
 from yggdrasil.domain.gallery.pictures import Unreadable, for_embedding
 from yggdrasil.llm import registry
 
-_BATCH = 16  # about 7 s a request
-_MAX_BATCHES = 60  # a run; the next one goes on
+_BATCH = 64  # about 8 s a request, 5 s more to prepare the pictures (WeMM-Embedding-Omni-5B, 2026-12-30)
+_MAX_BATCHES = 30  # a run; the next one goes on
 _REJECTED = frozenset({400, 413, 415, 422})  # the model's word on the input, not on the service
 
 _WITHOUT_VECTOR = text("""

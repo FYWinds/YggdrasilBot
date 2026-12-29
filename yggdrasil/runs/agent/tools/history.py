@@ -28,11 +28,12 @@ from yggdrasil.runs.agent.context import chat_line, chat_tail, reply_targets
 from yggdrasil.runs.agent.deps import Deps
 from yggdrasil.runs.agent.tools.base import chat_tool, group_of, people_for, resolve_ref
 
-# Cosine similarity below which a picture has nothing to do with the query (prod, 2026-12-22): a description scores
-# 0.49-0.61 against its own picture and 0.25 against any other (90 % under 0.35), so a word nothing matches still finds
-# pictures at 0.3-0.4; a cropped, recompressed copy scores 0.81-0.90 against its original, another picture up to 0.78.
-_TEXT_FLOOR = 0.3
-_IMAGE_FLOOR = 0.65
+# Cosine similarity below which a picture has nothing to do with the query. They belong to the model: measured for
+# WeMM-Embedding-Omni-5B on 1,200 prod pictures (2026-12-30). A description scores 0.67-0.80 against its own picture
+# (words in the picture 0.62-0.77) and 0.36 against any other, 90 % under 0.47; a cropped, recompressed copy scores
+# 0.81-0.96 against its original, the nearest other picture 0.63-0.79.
+_TEXT_FLOOR = 0.47
+_IMAGE_FLOOR = 0.73
 GLOSSARY_LIST_MAX = 200  # term names an empty lookup_glossary lists
 
 
@@ -131,7 +132,7 @@ async def search_images(
     """按画面内容找本群发过的图片和表情包。query 用文字描述画面或图里的字；image 用一张图找同一张或相似的
     （img#N 句柄，或消息编号 #N），能查出一张图谁发过；两者给一个。kind：photo 只找照片和截图，sticker 只找表情包。
     days 限定最近几天，user_id 限定谁发的（QQ 号）。
-    结果按相似度从高到低：文字找图 0.45 以上多半相关，0.4 以下多半不相关；以图找图 0.8 以上多半是同一张。
+    结果按相似度从高到低：文字找图 0.6 以上多半相关，0.55 以下多半不相关；以图找图 0.8 以上多半是同一张。
     要确认画面就用 view_image 看，要发给群友就把 img#N 放进回答某一节的 images。"""
     deps, group_id = ctx.deps, group_of(ctx, "私聊里没有群聊图片")
     query, image = query.strip(), image.strip()
