@@ -45,9 +45,7 @@ class Deps:
     settings: Settings
     handles: Handles
     task: str  # route serving this run (chat / tldr / ops); decides whether view_image hands over the raw image
-    # QQ id of the replied-to bot message the speaker may recall (None: no recall tool this run)
-    recall_target: int | None = None
-    answer_message_id: int | None = None  # QQ id of the bot message this request replies to, whoever may recall it
+    answer_message_id: int | None = None  # QQ id of the bot message this request replies to
     self_id: int = 0  # the bot's QQ id; only used to render its own messages/mentions as {bot_name}(你)
     actions: list[str] = field(default_factory=list)  # side effects done by action tools, for mode=done
     spend: Spend = field(default_factory=Spend)  # the executor's: what tools count here is on the run's record

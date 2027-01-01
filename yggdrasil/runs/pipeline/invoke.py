@@ -25,7 +25,7 @@ from yggdrasil.qq.state import identity
 from yggdrasil.runs.agent import background
 from yggdrasil.runs.agent.context import BuiltContext, build_context, build_followup_context, inline_images
 from yggdrasil.runs.agent.deps import Deps, Handles, OpsState, QuotedMessage
-from yggdrasil.runs.agent.permissions import Role, may_recall, speaker_role
+from yggdrasil.runs.agent.permissions import Role, speaker_role
 from yggdrasil.runs.agent.skills import at_hand, draw, skills_for
 from yggdrasil.runs.agent.tools import action_tools, tools_for
 from yggdrasil.runs.agent.tools import sandbox as sandbox_tools
@@ -65,7 +65,6 @@ class _Plan:
 
     bot_id: int
     answer: int | None  # the bot's message this request replies to
-    recallable: bool  # the asker may have it recalled
     shape: plan.Shape
     held: str | None  # what waits for this superuser's confirmation, when the request confirms
     since: datetime | None  # the group's chat before this stays out (``agent.background``)
@@ -179,11 +178,6 @@ class Invocator:
             if self.incoming.reply != refused:
                 # The reply is to the notice: what it is about is the request that got no answer.
                 self.incoming, answer = replace(self.incoming, reply=refused), None
-        recallable = (
-            answer is not None
-            and self.group_id is not None
-            and await may_recall(self.role, self.user_id, self.group_id, answer)
-        )
         shape = plan.shape(
             self.handler,
             self.settings,
@@ -194,7 +188,7 @@ class Invocator:
             pins=pins,
         )
         held = await ops_skill.held(shape.skills, self.user_id, self.request_text or self.incoming.text)
-        return _Plan(bot_id, answer, recallable, shape, held, since)
+        return _Plan(bot_id, answer, shape, held, since)
 
     async def _refused_request(self) -> Message | None:
         """The request this one replies to, directly or through the bot's notice, when the provider refused it. The
@@ -252,7 +246,6 @@ class Invocator:
             bot_name=self.settings.persona.name,
             request_text=self.request_text,
             workspace=p.shape.sandbox,
-            recall=None if p.answer is None else p.recallable,
             held=p.held,
             since=p.since,
         )
@@ -274,7 +267,6 @@ class Invocator:
             seen_message_id=session.seen_message_id,
             since=session.created_at - (_SEEN_SLACK if session.seen_message_id is not None else timedelta()),
             now=now_text(),
-            recall=p.recallable,
             workspace=p.shape.sandbox,
             held=p.held,
         )
@@ -339,7 +331,6 @@ class Invocator:
             self.settings,
             ctx.handles,
             p.shape.route,
-            recall_target=p.answer if p.recallable else None,
             answer_message_id=p.answer,
             self_id=p.bot_id,
             trigger_message_id=self.incoming.message_id,

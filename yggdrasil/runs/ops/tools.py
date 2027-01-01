@@ -47,6 +47,7 @@ from yggdrasil.qq.model import Protocol
 from yggdrasil.runs.agent.deps import Deps, OpsState
 from yggdrasil.runs.agent.tools import tools_for
 from yggdrasil.runs.agent.tools.base import chat_tool
+from yggdrasil.runs.agent.tools.recall import take_back
 from yggdrasil.runs.ops import panel
 
 _UNDO_KEEP = 20
@@ -503,7 +504,8 @@ async def recall_message(ctx: RunContext[Deps]) -> str:
     q = _ops(ctx.deps).quoted
     if q is None or not q.is_self or ctx.deps.group_id is None:
         raise ToolError("没有回复 bot 在群里发的消息")
-    await ctx.deps.qq.recall(group_id=ctx.deps.group_id, user_id=ctx.deps.user_id, message_id=q.qq_message_id)
+    if (error := await take_back(ctx.deps.qq, ctx.deps.group_id, ctx.deps.user_id, q.qq_message_id)) is not None:
+        raise ToolError(error)
     return "已撤回"
 
 

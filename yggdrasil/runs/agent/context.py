@@ -11,7 +11,6 @@ from sqlalchemy import select
 from yggdrasil.core.db.models import Message
 from yggdrasil.core.db.session import get_session
 from yggdrasil.core.log import LOGGER
-from yggdrasil.core.prompts import render
 from yggdrasil.core.settings import Settings
 from yggdrasil.core.telemetry import TRACER
 from yggdrasil.domain.chat import history
@@ -258,12 +257,10 @@ async def build_context(
     bot_name: str,
     request_text: str,
     workspace: bool = False,
-    recall: bool | None = None,
     held: str | None = None,
     since: datetime | None = None,
 ) -> BuiltContext:
     """``workspace``: this run has the sandbox suite, so list the group's workspaces (the model picks one).
-    ``recall``: the request replies to one of the bot's messages, and whether the speaker may have it recalled.
     ``held``: the management calls waiting for the requester's confirmation (``ops.skill``).
     ``since``: no recent chat from before, nor topics that began before (``agent.background``)."""
     handles = Handles()
@@ -374,8 +371,6 @@ async def build_context(
         blocks.add("请求", f"{request_text or trigger.text}{trigger_suffix}", sender)
     if held is not None:
         blocks.add(HELD_BLOCK, held)
-    if recall is not None:
-        blocks.note(render("recall_note", allowed=recall))
     if bare_tldr and recent_ids:
         blocks.note(
             "这条 tldr 没有引用消息：目标是「最近群聊」里请求之前的内容。请求前刚有人发了合并转发、链接、文件、"
@@ -431,15 +426,13 @@ async def build_followup_context(
     seen_message_id: int | None,
     since: datetime,
     now: str,
-    recall: bool,
     workspace: bool = False,
     held: str | None = None,
 ) -> BuiltContext:
     """The prompt of a reply that continues the conversation of the bot answer it replies to (``pipeline.session``):
     what changed since that run (the time ``now``, what the group said after it), then the request. ``handles`` and
     ``nonce`` are that run's, so the handles and block tags in its messages keep working; the chat is what came after
-    ``#seen_message_id`` (sent since ``since``). ``recall``: whether the speaker may have the answer recalled; ``held``
-    as in ``build_context``. Group messages only.
+    ``#seen_message_id`` (sent since ``since``). ``held`` as in ``build_context``. Group messages only.
     """
     group_id = incoming.group_id
     if group_id is None:
@@ -486,7 +479,6 @@ async def build_followup_context(
     blocks.add("请求", f"{request_text or trigger.text}{trigger_suffix}", sender)
     if held is not None:
         blocks.add(HELD_BLOCK, held)
-    blocks.note(render("recall_note", allowed=recall))
     display = QQContextDisplay(recent=shown, trigger=trigger.snapshot(), blocks=blocks.tags)
     return BuiltContext(
         "\n\n".join(blocks.parts),

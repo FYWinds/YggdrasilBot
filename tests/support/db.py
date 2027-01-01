@@ -22,6 +22,7 @@ async def insert_message(
     segments: list[dict[str, Any]] | None = None,
     reply_to_qq_id: int | None = None,
     recalled: bool = False,
+    is_self: bool = False,
 ) -> int:
     """Store a chat message (by default a text message sent now); its row id."""
     async with get_session() as s:
@@ -36,6 +37,7 @@ async def insert_message(
             segments=segments if segments is not None else [text_seg(text)] if text else [],
             recalled=recalled,
             recalled_at=datetime.now(UTC) if recalled else None,
+            is_self=is_self,
         )
         s.add(m)
         await s.flush()

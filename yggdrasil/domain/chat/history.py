@@ -123,6 +123,13 @@ async def find_by_qq_ids(group_id: int, qq_message_ids: Collection[int]) -> dict
     return {v.qq_message_id: v for v in map(_view, rows)}  # ascending, so the newest wins
 
 
+async def find_by_ids(group_id: int, ids: Collection[int]) -> dict[int, MessageView]:
+    """The messages of the group with these ``#id``s, recalled ones left out."""
+    async with get_session() as session:
+        rows = await session.execute(select(*VIEW_COLUMNS).where(*_visible(group_id), Message.id.in_(list(ids))))
+    return {v.id: v for v in map(_view, rows)}
+
+
 async def message_segments(group_id: int, ids: Sequence[int]) -> dict[int, list[dict[str, Any]]]:
     """Raw segments of these messages (recalled ones left out)."""
     if not ids:

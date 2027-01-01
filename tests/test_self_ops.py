@@ -1,10 +1,6 @@
 import pytest
 
-from tests.support.groups import fresh_group
-from yggdrasil.core.db.models import Invocation
-from yggdrasil.core.db.session import get_session
 from yggdrasil.core.errors import ToolError
-from yggdrasil.runs.agent.permissions import may_recall
 from yggdrasil.runs.ops.tools import merge_patch, qq_gate
 
 
@@ -30,16 +26,3 @@ def test_merge_patch_merges_nested_and_null_removes_back_to_inherited() -> None:
     # Emptied sections disappear entirely so the inherited value applies again.
     assert out == {"moderation": {"enabled": True, "check_input": False}}
     assert doc["persona"] == {"name": "x"}  # input untouched
-
-
-@pytest.mark.db
-async def test_only_the_asker_or_group_staff_may_recall_a_bot_answer() -> None:
-    group_id, asker, other = fresh_group(), 111, 222
-    bot_msg = 5001
-    async with get_session() as s:
-        s.add(Invocation(group_id=group_id, user_id=asker, handler="chat", reply_qq_message_id=bot_msg, status="ok"))
-    assert await may_recall("member", asker, group_id, bot_msg)
-    assert not await may_recall("member", other, group_id, bot_msg)
-    assert not await may_recall("member", asker, group_id, bot_msg + 1)  # not an answer we know of
-    assert await may_recall("admin", other, group_id, bot_msg)
-    assert await may_recall("superuser", other, group_id, bot_msg + 1)
