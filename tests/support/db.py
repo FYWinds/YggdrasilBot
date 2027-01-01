@@ -6,6 +6,7 @@ from typing import Any
 
 from yggdrasil.core.db.base import EMBED_DIM
 from yggdrasil.core.db.models import EmbedSpace, Message, Provider, Topic
+from yggdrasil.core.db.partitions import confirm_months, ensure_month
 from yggdrasil.core.db.session import get_session
 from yggdrasil.core.runtime import EmbedSpaceInfo
 from yggdrasil.qq.segments import text as text_seg
@@ -25,9 +26,12 @@ async def insert_message(
     is_self: bool = False,
 ) -> int:
     """Store a chat message (by default a text message sent now); its row id."""
+    sent_at = sent_at or datetime.now(UTC)
     async with get_session() as s:
+        # A new database has partitions for the last months only: a test's fixed date falls out of them in time.
+        month = await ensure_month(await s.connection(), sent_at)
         m = Message(
-            sent_at=sent_at or datetime.now(UTC),
+            sent_at=sent_at,
             group_id=group_id,
             user_id=user_id,
             qq_message_id=qq_message_id,
@@ -41,7 +45,9 @@ async def insert_message(
         )
         s.add(m)
         await s.flush()
-        return m.id
+        message_id = m.id
+    confirm_months([month])
+    return message_id
 
 
 def topic(group_id: int, title: str, **columns: Any) -> Topic:
